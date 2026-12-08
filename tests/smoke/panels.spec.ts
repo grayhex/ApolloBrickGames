@@ -376,9 +376,12 @@ test('спидран-HUD: скрыт под переключателем и вы
   await page.waitForTimeout(700);
   expect(await timeOf()).toBe(frozen);
 
-  // Рестарт (выключить и включить) обнуляет забег.
+  // ON/OFF сохраняет забег, RESET обнуляет.
   await page.locator('[data-key="onoff"]').click();
   await page.locator('[data-key="onoff"]').click();
+  expect(await timeOf()).toBe(frozen);
+  await page.locator('#view-screen').click();
+  await page.locator('[data-remote=reset]').click();
   await expect.poll(timeOf, { timeout: 3000 }).toBeLessThan(frozen);
   await expect(total).toHaveText('0:00.0');
 

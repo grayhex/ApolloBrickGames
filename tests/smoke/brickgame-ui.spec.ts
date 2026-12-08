@@ -169,10 +169,10 @@ test('пульт: в виде «только экран» есть дубль ON
   await expect(remote).toBeHidden();
 });
 
-test('пульт Mario: дубль ON/OFF и START / PAUSE (RESET у Mario нет) виден только при виде «только экран»', async ({ page }) => {
+test('пульт Mario: ON/OFF, START / PAUSE и RESET виден только при виде «только экран»', async ({ page }) => {
   await open(page, '?toy=mario&view=screen');
   const remote = page.locator('#blk-remote');
-  await expect(remote.locator('button')).toHaveText(['ON/OFF', 'START / PAUSE']);
+  await expect(remote.locator('button')).toHaveText(['ON/OFF', 'START / PAUSE', 'RESET']);
   await remote.locator('[data-remote=onoff]').click();
   await expect(page.locator('#game-area')).toHaveAttribute('data-power', 'on');
   await page.locator('#view-full').click();

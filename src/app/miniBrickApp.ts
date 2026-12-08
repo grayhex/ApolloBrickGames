@@ -146,9 +146,9 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
   const configuration = `mini-power-v1:${id}`;
   const memory = challenge ? null : readPowerMemory(id);
   const restored = CabinetJournal.restore(memory, configuration, create);
-  let adapter = restored?.cabinet ?? create(seed, challenge);
-  let mini = adapter.mini;
-  let journal = restored?.journal ?? new CabinetJournal(seed, configuration, challenge);
+  const adapter = restored?.cabinet ?? create(seed, challenge);
+  const mini = adapter.mini;
+  const journal = restored?.journal ?? new CabinetJournal(seed, configuration, challenge);
   let runFrames = new RunFrames();
   let replayReady = false;
   if (restored && memory && typeof memory === 'object' && 'runFrames' in memory) {
@@ -262,9 +262,6 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
   const restartGame = (): void => {
     persistHi();
     brickAudio.silence();
-    adapter = create(seed);
-    mini = adapter.mini;
-    journal = new CabinetJournal(seed, configuration);
     command('restart');
     replayReady = false;
     ranked = false;

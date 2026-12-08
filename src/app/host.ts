@@ -64,7 +64,7 @@ export async function startHost(initial: ToyId): Promise<void> {
   const relabel = (): void => {
     const name = toyName(TOYS[shownToy], getLang());
     if (heading) heading.textContent = name;
-    document.title = `${name} — Brick Game Online`;
+    document.title = shownToy === 'mario' ? name : `${name} — Brick Game Online`;
   };
   onLangChange(relabel);
   const mount = (id: ToyId, carry?: Carry): Promise<AppHandle> => {

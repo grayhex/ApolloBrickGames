@@ -346,8 +346,6 @@ export class WebAudioPort implements AudioPort {
     if (context) {
       this.master = context.createGain();
       this.master.gain.value = this.volume * MASTER_GAIN;
-      this.profileOutput = connectProfile(context, this.master);
-      this.profileOutput?.set(this.profile);
       this.melodyBus = context.createGain();
       this.melodyBus.gain.value = MELODY_GAIN;
       this.melodyBus.connect(this.master);
@@ -356,6 +354,8 @@ export class WebAudioPort implements AudioPort {
       this.applySfxGain();
       this.trackGain = context.createGain();
       this.trackGain.connect(context.destination);
+      this.profileOutput = connectProfile(context, this.master);
+      this.profileOutput?.set(this.profile);
       this.applyTrackGain();
     }
     return context;

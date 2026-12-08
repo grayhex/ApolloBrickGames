@@ -32,12 +32,12 @@ async function ready(page: Page, query: string): Promise<void> {
 }
 
 /** Переход на игрушку через переключатель в шапке и ожидание, пока она запустилась. */
-async function switchTo(page: Page, toy: string): Promise<void> {
+async function switchTo(page: Page, toy: string, expectedPhase = 'ready'): Promise<void> {
   await chooseToy(page, toy);
   if (toy === 'mario') await expect(page.locator('body')).not.toHaveAttribute('data-toy', /.+/);
   else await expect(page.locator('body')).toHaveAttribute('data-toy', toy);
   await expect(page.locator(`.devpick__card[data-toy="${toy}"]`)).toHaveAttribute('aria-current', 'page');
-  await expect.poll(phase(page)).toBe('ready');
+  await expect.poll(phase(page)).toBe(expectedPhase);
   await expect.poll(() => area(page, 'boot').then((boot) => boot !== 'on')).toBe(true);
   if (toy !== 'mario') await expect(page.locator('#toy')).toHaveAttribute('data-model', toy);
 }
@@ -257,7 +257,7 @@ test.describe('переключение игрушек на месте', () => {
     await expect.poll(phase(page)).toBe('playing');
     await switchTo(page, 'clock99');
     await switchTo(page, 'seabattle');
-    await switchTo(page, 'mario');
+    await switchTo(page, 'mario', 'paused');
     await switchTo(page, 'tank168');
     expect(await area(page, 'score')).toBe('0'); // новая партия: ни счёта, ни фигуры от прежней игрушки
     await expect(page.locator('#game-area')).toHaveAttribute('data-toy', 'tank168');

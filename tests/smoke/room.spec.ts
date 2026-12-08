@@ -142,7 +142,7 @@ test('границы: влево герой падает обратно в ям�
   await expect.poll(async () => (await snap(page)).heroY).toBeLessThanOrEqual(4);
 });
 
-test('пауза замораживает сцену; ON/OFF возвращает героя на старт, и сценарий входа идёт заново', async ({ page }) => {
+test('пауза и ON/OFF сохраняют сцену, RESET начинает уровень заново', async ({ page }) => {
   await start(page);
   await page.keyboard.down('ArrowRight');
   await expect.poll(async () => (await snap(page)).heroX).toBeGreaterThan(3);
@@ -156,11 +156,15 @@ test('пауза замораживает сцену; ON/OFF возвращае�
   await page.keyboard.press('Escape');
   await expect.poll(phase(page)).toBe('playing');
 
-  // Сброса на корпусе нет: как на устройстве — выключить и включить заново (ON/OFF).
+  // ON/OFF сохраняет позицию. RESET на пульте возвращает героя в начало.
   await page.locator('[data-key="onoff"]').click();
   await expect(page.locator('#game-area')).toHaveAttribute('data-power', 'off');
   await page.locator('[data-key="onoff"]').click();
   await expect(page.locator('#game-area')).toHaveAttribute('data-power', 'on');
+  await expect.poll(phase(page)).toBe('paused');
+  expect((await snap(page)).heroX).toBeGreaterThan(3);
+  await page.locator('#view-screen').click();
+  await page.locator('[data-remote=reset]').click();
   await expect.poll(phase(page)).toBe('ready');
   expect(await snap(page)).toMatchObject({ heroX: 1, heroY: 5 }); // в яме под крышкой
   await page.keyboard.press('Enter');
@@ -202,7 +206,7 @@ test('геймпад (подставной) управляет той же иг�
 
   await ready(page);
   await setPad([0]); // активация нажатием (на ней игра не стартует)
-  await expect(page.locator('#status-gamepad')).toContainText('активен');
+  await expect(page.locator('#game-area')).toHaveAttribute('data-gamepad', 'active');
   await setPad([]);
   await setPad([9]); // Start
   await expect.poll(phase(page)).toBe('playing');

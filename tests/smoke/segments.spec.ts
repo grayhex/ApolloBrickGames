@@ -8,7 +8,8 @@ for (const toy of WITH_SWITCH) {
   test(`${toy}: переключатель «Сегменты экрана» виден в пульте`, async ({ page }) => {
     await page.goto(`./?toy=${toy}&power=on`);
     await expect(page.locator('#segments-options')).toBeVisible();
-    await expect(page.locator('#segments-options input')).toHaveCount(2);
+    await expect(page.locator('#segments-options input[type=radio]')).toHaveCount(2);
+    await expect(page.locator('#segments-options #lcd-decay')).toBeVisible();
   });
 }
 

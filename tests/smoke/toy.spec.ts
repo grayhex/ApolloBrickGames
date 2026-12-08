@@ -356,7 +356,7 @@ test('клавиатура работает и после клика по пус
   await expect(page.locator('#focus-hint')).toBeHidden();
 });
 
-test('ON/OFF: экран гаснет, светодиоды гаснут, кнопки игры молчат; при включении — заново', async ({ page }) => {
+test('ON/OFF: экран гаснет, светодиоды гаснут, кнопки игры молчат; при включении — пауза на прежнем месте', async ({ page }) => {
   await ready(page);
   await page.keyboard.press('Enter');
   await expect.poll(phase(page)).toBe('playing');
@@ -385,9 +385,8 @@ test('ON/OFF: экран гаснет, светодиоды гаснут, кно
 
   await key(page, 'onoff').click();
   await expect(page.locator('#toy')).toHaveAttribute('data-power', 'on');
-  await expect.poll(phase(page)).toBe('ready');
-  await expect.poll(ledRed).toBe('off'); // со звуком светодиоды оживают вместе с мелодией (leds-sound.spec.ts); в тишине погашены
-  expect(await heroX(page)()).toBe(1);
+  await expect.poll(phase(page)).toBe('paused');
+  expect(await heroX(page)()).toBe(before);
 });
 
 test('горячие клавиши O и M работают как кнопки ON/OFF и SOUND и подсвечивают их', async ({ page }) => {

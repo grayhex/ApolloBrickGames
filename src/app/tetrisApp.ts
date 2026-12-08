@@ -143,8 +143,8 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
       hasReplay = true;
     } catch { /* old or invalid recording */ }
   }
-  let cabinet = restored?.cabinet ?? create(seed, challenge);
-  let journal = restored?.journal ?? new CabinetJournal(seed, configuration, challenge);
+  const cabinet = restored?.cabinet ?? create(seed, challenge);
+  const journal = restored?.journal ?? new CabinetJournal(seed, configuration, challenge);
   if (!restored && powered && cabinet.bootCheck) bootTicks = BOOT_TICKS;
 
   const command = (name: 'start' | 'pause' | 'resume' | 'startButton' | 'powerOn' | 'restart'): CabinetEvent[] => {
@@ -497,8 +497,6 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     leaderboard?.cancel();
     persistHi();
     brickAudio.silence();
-    cabinet = create(seed);
-    journal = new CabinetJournal(seed, configuration);
     command('restart');
     hasReplay = false;
     clearPowerMemory(toyId);

@@ -8,6 +8,8 @@ for(const [id, count, codes] of [
   test(`${id}: observed menu entries can be selected and started`,async({page})=>{
     test.setTimeout(120_000);
     const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+    // Each case starts from a fresh cabinet, even when the previous navigation saved a game.
+    await page.addInitScript(toy => localStorage.removeItem(`crocodile-mario:power:v1:${toy}`), id);
     for(const code of codes){
       await page.goto(`./?toy=${id}&power=on`);
       await expect(page.locator('#game-area')).toHaveAttribute('data-boot','off');

@@ -255,7 +255,7 @@ test('ползунки «Звук» и «Музыка»: под «Оригина
   await expect.poll(saved).toMatchObject({ volume: 1, musicVolume: 1, music: 'original' });
 
   await page.reload();
-  await page.waitForSelector('#game-area[data-phase="ready"]');
+  await expect(page.locator('#game-area')).toHaveAttribute('data-phase', 'paused');
   await expect(sound).toHaveValue('100');
   await expect(music).toHaveValue('100');
   expect(errors).toEqual([]);

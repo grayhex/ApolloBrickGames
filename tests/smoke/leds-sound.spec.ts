@@ -187,9 +187,9 @@ test('звук: переключатель «Звук» глушит, выбор
   await page.waitForTimeout(500);
   expect((await beeps(page)).length).toBe(before);
 
-  // Выбор сохраняется между перезагрузками.
+  // После перезагрузки и партия, и настройка звука сохраняются.
   await page.reload();
-  await page.waitForSelector('#game-area[data-phase="ready"]');
+  await expect(page.locator('#game-area')).toHaveAttribute('data-phase', 'paused');
   await expect(page.locator('#tgl-sound')).toHaveAttribute('aria-pressed', 'false');
 
   // Включили обратно — короткий сигнал-подтверждение.
