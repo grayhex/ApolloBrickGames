@@ -43,6 +43,7 @@ export interface SettingsDialogOptions {
   actions?: readonly Action[];
   onOpen(): void;
   onClose(): void;
+  onDisplayChange?(): void;
   /** Обработчики диалога (он остаётся тем же элементом страницы) снимаются, когда игрушка на странице меняется. */
   signal?: AbortSignal;
 }
@@ -229,7 +230,21 @@ export class SettingsDialog {
       this.button(t('common.close'), () => this.close(), 'btn--primary'),
     );
 
-    this.dialog.replaceChildren(title, keyboard, gamepad, storage, actions);
+    const haptics = h('input', { type: 'checkbox', id: 'settings-haptics' });
+    haptics.checked = settings.display.haptics ?? navigator.maxTouchPoints > 0;
+    haptics.addEventListener('change', () => this.hub.updateSettings(s => { s.display.haptics = haptics.checked; }));
+    const profile = h('select', { id: 'settings-sound-profile' },
+      h('option', { value: 'clean' }, t('set.clean')),
+      h('option', { value: 'piezo' }, t('set.piezo')));
+    profile.value = settings.display.soundProfile;
+    profile.addEventListener('change', () => {
+      this.hub.updateSettings(s => { s.display.soundProfile = profile.value === 'piezo' ? 'piezo' : 'clean'; });
+      this.options.onDisplayChange?.();
+    });
+    this.dialog.replaceChildren(title, keyboard, gamepad,
+      h('label', { class: 'settings__row' }, haptics, t('set.haptics')),
+      h('label', { class: 'settings__row' }, t('set.soundProfile'), profile),
+      storage, actions);
     this.restoreFocus();
   }
 

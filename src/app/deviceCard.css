@@ -230,3 +230,24 @@
   .dcard__logo:hover, .dcard__fact:hover, .dcard__source:hover, .dcard__box:hover { transform: none; }
   .dcard__source[data-kind='rom']::after { animation: none; }
 }
+
+.reconstruction dl {
+  margin: 0.55rem 0;
+  font-size: 0.82rem;
+}
+
+.reconstruction dl > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  padding-block: 0.15rem;
+}
+
+.reconstruction dd {
+  margin: 0;
+  text-align: right;
+}
+
+.reconstruction summary {
+  cursor: pointer;
+}

@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Brick Game Online",
+  "short_name": "Brick Game",
+  "description": "A collection of handheld LCD games",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "background_color": "#111318",
+  "theme_color": "#111318",
+  "icons": [
+    { "src": "brand/brick-game-online-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "brand/brick-game-online-share.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

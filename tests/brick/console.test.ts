@@ -274,7 +274,9 @@ describe('консоль: игра', () => {
     const first = console_.game;
     console_.start();
     expect(console_.phase).toBe('playing');
-    expect(console_.game).toBe(first);
+    expect(console_.game?.id).toBe(first?.id);
+    expect(console_.game).not.toBe(first);
+    expect(console_.hiScore).toBe(10);
     expect(console_.score).toBe(0);
     console_.restart();
     expect(console_.game).toBeNull();

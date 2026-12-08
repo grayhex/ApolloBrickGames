@@ -1,3 +1,4 @@
+import { connectProfile, type ProfileOutput, type SoundProfile } from './piezo';
 import { BRICK_TICK_HZ, type BrickEvent } from '../brick/types';
 
 import { BRICK_PHRASES, type BrickSound, type BrickTone } from './brickPhrases';
@@ -127,6 +128,8 @@ const PRIORITY = (sound: BrickSound): number =>
 /** Synthesized tones with priority; B0202 effects may overlay its separate noise channel. */
 export class BrickAudio {
   private context: AudioContext | null = null;
+  private profile: SoundProfile = 'clean';
+  private profileOutput: ProfileOutput | null = null;
   private gain: GainNode | null = null;
   private voices = new Set<{ oscillator: OscillatorNode; envelope: GainNode }>();
   private musicVoices = new Set<{ oscillator: OscillatorNode; envelope: GainNode }>();
@@ -144,13 +147,18 @@ export class BrickAudio {
       try {
         this.context = new AudioContext({ latencyHint: 'interactive' });
         this.gain = this.context.createGain();
-        this.gain.connect(this.context.destination);
+        this.profileOutput = connectProfile(this.context, this.gain);
+        this.profileOutput?.set(this.profile);
         this.setVolume(this.volume);
       } catch {
         return;
       } // Web Audio unavailable: gameplay remains usable.
     }
     void this.context.resume().catch(() => {});
+  }
+  setSoundProfile(profile: SoundProfile): void {
+    this.profile = profile;
+    this.profileOutput?.set(profile);
   }
   setMuted(value: boolean): void {
     this.muted = value;

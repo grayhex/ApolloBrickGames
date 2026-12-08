@@ -27,18 +27,18 @@ interface SceneEntry {
  */
 export async function startSheet(): Promise<void> {
   document.body.classList.add('route-sheet');
+  const arena = document.getElementById('arena');
+  if (arena) {
+    const { mountTechHeader } = await import('./techChrome');
+    mountTechHeader(arena);
+  }
   const badge = document.getElementById('badge');
   const subtitle = document.getElementById('subtitle');
-  const root = document.getElementById('sheet');
-  const footer = document.getElementById('route-link') as HTMLAnchorElement | null;
-  if (!root) throw new Error('В index.html нет элемента #sheet');
+  const root = h('section', { id: 'sheet', class: 'sheet', 'aria-label': 'Контрольный лист ресурсов' });
+  document.getElementById('fatal')?.before(root);
   if (badge) badge.textContent = 'ЧЕРНОВИК — лист для согласования';
   if (subtitle) subtitle.textContent = 'Графика комнаты построена по реконструкции владельца (две фотографии) и ещё не принята окончательно.';
-  if (footer) {
-    footer.href = '#/';
-    footer.textContent = 'К игре';
-  }
-  root.hidden = false;
+  root.after(h('p', { class: 'shell__footer' }, h('a', { id: 'route-link', href: '#/' }, 'К игре')));
 
   const base = `${import.meta.env.BASE_URL}${GAME_ROUTES.room.manifest}`;
   const manifestUrl = new URL(base, window.location.href).href;

@@ -74,6 +74,7 @@ export class ToyPanel {
   constructor(root: HTMLElement, hub: InputHub, hooks: ToyHooks) {
     this.hub = hub;
     this.hooks = hooks;
+    root.querySelector<HTMLElement>('[data-action="reset"]')?.addEventListener('pointerdown', this.vibrate);
     for (const id of TOY_KEY_IDS) {
       const button = root.querySelector<HTMLElement>(`[data-key="${id}"]`);
       if (!button) continue;
@@ -90,6 +91,7 @@ export class ToyPanel {
     for (const button of root.querySelectorAll<HTMLElement>('[data-remote]')) {
       const id = button.dataset['remote'];
       if (id === 'reset') {
+        button.addEventListener('pointerdown', this.vibrate);
         button.addEventListener('click', () => this.hooks.onReset?.());
       } else if (id === 'onoff' || id === 'sp') {
         this.bind(id, button);
@@ -139,11 +141,17 @@ export class ToyPanel {
     else if (id === 'sound') this.hooks.onSound();
   }
 
+  private readonly vibrate = (event: PointerEvent): void => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (this.hub.settings.display.haptics ?? navigator.maxTouchPoints > 0) navigator.vibrate?.(12);
+  };
+
   private bind(id: ToyKeyId, button: HTMLElement): void {
     button.addEventListener('pointerdown', (event) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       event.preventDefault(); // не забирать фокус у игры и не выделять текст
       button.setPointerCapture(event.pointerId);
+      this.vibrate(event);
       this.extra.set(id, event.pointerId);
       if (id === 'onoff' || id === 'sound') {
         this.trigger(id);

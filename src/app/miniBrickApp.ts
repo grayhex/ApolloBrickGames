@@ -1,3 +1,13 @@
+import { miniBrickInput } from '../brick/replayInput';
+import type { BrickGame } from '../brick/types';
+import { miniProfile } from '../leaderboards/miniProfile';
+import { replayInputs, replayMiniGame, replayMiniStep, RunFrames } from '../leaderboards/replay';
+import { LeaderboardCard } from './leaderboard';
+import { ReplayViewer } from './replayViewer';
+import { CabinetJournal } from './cabinetMemory';
+import { mountChallengeLink, querySetting } from './challenge';
+import { clearPowerMemory, gameKeysAvailable, readPowerMemory, savePowerMemory } from './powerMemory';
+import type { CabinetMenu } from './cabinet';
 import { FMConsole } from '../brick/fmConsole';
 import { PRINCE_PANEL_GAMES } from '../brick/guides/prince';
 import { PrinceConsole } from '../brick/princeConsole';
@@ -8,8 +18,8 @@ import './exhibit.css';
 import './minibrick.css';
 import { BrickAudio } from '../audio/brick';
 import { MiniConsole } from '../brick/miniConsole';
-import { makeBrickInput, BRICK_TICK_HZ, MAX_SCORE, type BrickAction, type BrickEvent } from '../brick/types';
-import { actionBit, maskOf, type InputFrame } from '../core';
+import { BRICK_TICK_HZ, MAX_SCORE, type BrickEvent } from '../brick/types';
+import { actionBit, CORE_ACTIONS, makeFrame, maskOf, type InputFrame } from '../core';
 import { browserGamepadProvider } from '../input/gamepad';
 import { browserStorage, musicVolumeOf } from '../input/settings';
 import { MINI_LCD_OFF, type LcdView, type MiniLcdState } from '../render/miniScreen';
@@ -33,12 +43,6 @@ const byId = <T extends HTMLElement = HTMLElement>(id: string): T => document.ge
 
 const START = actionBit('start');
 const PAUSE = actionBit('pause');
-const LEFT = actionBit('left');
-const RIGHT = actionBit('right');
-const DOWN = actionBit('down');
-/** На корпусе Mini и FM-38 нет отдельной «вверх»: клавиша ↑ и большая ROTATE — одна кнопка. У Prince стрелка вверх есть, и это отдельное действие. */
-const ROTATE = actionBit('jump') | actionBit('up');
-const UP = actionBit('up');
 /** Кнопки корпуса и их игровые действия; RESET (`fire`) возвращает в меню, ON/OFF, MUSIC/VOICE и START/PAUSE — отдельно. */
 const KEY_ACTIONS: Partial<Record<ToyKeyId, number>> = {
   left: maskOf('left'),
@@ -75,25 +79,10 @@ function saveHi(number: number, value: number): void {
   }
 }
 
-/** Кадр ввода такта в действия движка: направления, ROTATE (она же ↑); «вверх» как отдельного действия у игр нет. */
-function brickInput(frame: InputFrame, separateUp = false): ReturnType<typeof makeBrickInput> {
-  const rotate = separateUp ? actionBit('jump') : ROTATE;
-  const actions = (mask: number): BrickAction[] => {
-    const out: BrickAction[] = [];
-    if (mask & LEFT) out.push('left');
-    if (mask & RIGHT) out.push('right');
-    if (mask & DOWN) out.push('down');
-    if (separateUp && mask & UP) out.push('up');
-    if (mask & rotate) out.push('rotate');
-    return out;
-  };
-  return makeBrickInput(actions(frame.pressed), actions(frame.held));
-}
-
 /**
  * Mini Brick Game B-S96: играющая игрушка. Своя «аппаратура» (синяя крышка, жёлтые кнопки, ЖК с рамкой стакана и шкалой значков) и своя консоль
  * (`MiniConsole`: заставка рожица → «96», меню номеров 00–96, партия), но та же оболочка страницы: вид, питание, звук, пульт, справка.
- * Движок общий с остальными игрушками (`BrickGame`), без кабинета, рейтингов и админки: у модели нет набора игр для настройки.
+ * У каждой модели свой профиль матрицы и порядок вариантов, а проверка записи использует тот же BrickGame.
  */
 export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'prince118' = 'minibrick'): AppHandle {
   const life = new Lifecycle();
@@ -133,21 +122,80 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
       return Number.isFinite(value)?Math.min(MAX_SCORE,Math.max(0,value)):0;
     } catch {return 0;}
   };
-  const mini = fm ? new FMConsole({ seed, hiScore: readHi }) : prince ? new PrinceConsole({ seed, hiScore: readHi }) : new MiniConsole({ seed, hiScore: readHi });
+  const create = (seed: number, menu?: CabinetMenu) => {
+    const options = { ...menu, seed, hiScore: readHi };
+    const mini = fm ? new FMConsole(options) : prince ? new PrinceConsole(options) : new MiniConsole(options);
+    return {
+      mini,
+      start: () => mini.start(),
+      pause: () => mini.pause(),
+      resume: () => mini.resume(),
+      startButton: () => mini.startButton(),
+      powerOn: () => mini.powerOn(),
+      restart: () => mini.restart(),
+      selectGame: (id: string) => mini.selectGame(id),
+      step: (frame: InputFrame) => mini.step(miniBrickInput(frame, prince)),
+      menu: (frame: InputFrame) => mini.menu(miniBrickInput(frame, prince)),
+    };
+  };
+  const challenge = ['game', 'variant', 'level', 'speed'].some(key => params.has(key)) ? {
+    game: (querySetting(params, 'game', 1, fm ? 2 : prince ? 118 : 97) ?? 1) - 1,
+    level: querySetting(params, 'level', 0, 12) ?? 0,
+    speed: querySetting(params, 'speed', 0, 9) ?? 0,
+  } : undefined;
+  const configuration = `mini-power-v1:${id}`;
+  const memory = challenge ? null : readPowerMemory(id);
+  const restored = CabinetJournal.restore(memory, configuration, create);
+  const adapter = restored?.cabinet ?? create(seed, challenge);
+  const mini = adapter.mini;
+  const journal = restored?.journal ?? new CabinetJournal(seed, configuration, challenge);
+  let runFrames = new RunFrames();
+  let replayReady = false;
+  if (restored && memory && typeof memory === 'object' && 'runFrames' in memory) {
+    try { runFrames = RunFrames.restore(memory.runFrames); replayReady = true; }
+    catch { /* Saved simulation can still be played locally. */ }
+  }
+  let ranked = replayReady && (mini.phase === 'playing' || mini.phase === 'paused');
+  let lastPhase = mini.phase;
+  let firstPower = !restored;
+  if (challenge) {
+    adapter.restart();
+    journal.command('restart');
+    firstPower = false;
+  }
+  const command = (name: 'start' | 'pause' | 'resume' | 'startButton' | 'powerOn' | 'restart'): BrickEvent[] => {
+    const events = adapter[name]();
+    if (events.length || name === 'powerOn' || name === 'restart') journal.command(name);
+    if (name === 'start' && events.some(event => event.type === 'started')) {
+      runFrames = new RunFrames();
+      replayReady = true;
+    }
+    if (name === 'startButton' && replayReady && events.some(event => event.type !== 'paused')) runFrames.push(makeFrame({ pressed: ['start'] }));
+    return events;
+  };
+  const applyFrame = (kind: 'step' | 'menu', frame: InputFrame): BrickEvent[] => {
+    journal.frame(kind, frame);
+    if (kind === 'step' && replayReady) {
+      const mask = CORE_ACTIONS & ~maskOf('start', 'pause', 'fire');
+      runFrames.push({ pressed: frame.pressed & mask, held: frame.held & mask, released: frame.released & mask });
+    }
+    return adapter[kind](frame);
+  };
+  const storedCounter = (key: 'lines' | 'melody'): number => {
+    if (!restored || !memory || typeof memory !== 'object') return 0;
+    const value = (memory as Record<string, unknown>)[key];
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  };
   if (params.has('debug')) Object.defineProperty(window, fm ? '__fm38' : prince ? '__prince118' : '__minibrick', { configurable: true, get: () => mini });
 
   /** Диалог создаётся после ввода (ему нужен `hub`), а ввод спрашивает, не открыт ли он: держатель ссылки разрывает круг. */
   const ui: { settings: SettingsDialog | null } = { settings: null };
-  const isKeyboardActive = (): boolean => {
-    if (ui.settings?.isOpen || view === 'closed') return false;
-    const active = document.activeElement;
-    return active === null || active === document.body || area.contains(active);
-  };
+  const isKeyboardActive = (): boolean => powered && view !== 'closed' && !ui.settings?.isOpen && gameKeysAvailable();
   const hub = new InputHub({ keyboardTarget: window, provider: browserGamepadProvider(), storage: browserStorage(), isKeyboardActive, onGamepadDisconnect: () => suspend() });
   setLang(hub.settings.display.lang);
   const stepper = new FixedStepper(1000 / BRICK_TICK_HZ);
   const brickAudio = new BrickAudio();
-  let fmMelody = 0;
+  let fmMelody = storedCounter('melody') % 2;
   const audioProfile = ():string => fm ? `fm38-${fmMelody}` : prince ? 'prince' : 'mini';
   life.onDispose(() => brickAudio.dispose());
   const unlockAudio = (): void => brickAudio.unlock();
@@ -176,8 +224,25 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     }
   };
   /** Число снятых рядов партии (две последние цифры верхней строки): набирается по событиям `lines`, с новой партией обнуляется. */
-  let lines = 0;
+  let lines = storedCounter('lines');
+  let leaderboard: LeaderboardCard | null = null;
+  const selectRanking = (): void => {
+    const variantId = String(mini.gameNumber + 1);
+    const profile = miniProfile(id, variantId);
+    if (profile) leaderboard?.select({ gameId: profile.gameId, toyId: id, mode: profile.modeNumber, profileId: id, variantId },
+      mini.startSettings.level === 0 && mini.startSettings.speed === 0);
+  };
   const emit = (events: readonly BrickEvent[]): void => {
+    if (!ranked && replayReady && events.some(event => event.type === 'started')) {
+      ranked = true;
+      selectRanking();
+      leaderboard?.begin();
+    }
+    if (mini.phase === 'over' && lastPhase !== 'over') {
+      leaderboard?.finish(mini.score, mini.runSeed, replayReady ? runFrames.snapshot() : null);
+      ranked = false;
+    }
+    lastPhase = mini.phase;
     for (const event of events) {
       if (event.type === 'started') lines = 0;
       else if (event.type === 'lines') {
@@ -189,7 +254,7 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     persistHi(); // elapsed driving time also scores without an audio event
   };
   function suspend(): void {
-    emit(mini.pause());
+    emit(command('pause'));
     hub.resetDevices();
     hub.tracker.reset();
     stepper.reset();
@@ -197,7 +262,13 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
   const restartGame = (): void => {
     persistHi();
     brickAudio.silence();
-    mini.restart();
+    command('restart');
+    replayReady = false;
+    ranked = false;
+    lastPhase = mini.phase;
+    leaderboard?.cancel();
+    clearPowerMemory(id);
+    lines = 0;
     hub.tracker.reset();
     stepper.reset();
     refocus();
@@ -225,28 +296,37 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     const start = (raw.pressed & START) !== 0;
     const pause = (raw.pressed & PAUSE) !== 0;
     if (mini.inMenu) {
-      if (start) emit(mini.start());
-      else emit(mini.menu(brickInput(raw, prince)));
+      if (start) emit(command('start'));
+      else emit(applyFrame('menu', raw));
       return;
     }
     switch (mini.phase) {
       case 'ready':
       case 'over':
-        if (start) emit(mini.start());
+        if (start) emit(command('start'));
         break;
       case 'paused':
-        if (start || pause) emit(mini.resume());
+        if (start || pause) emit(command('resume'));
         break;
       case 'playing':
-        if (pause) emit(mini.pause());
-        else if (start) emit(mini.startButton());
-        else emit(mini.step(brickInput(raw, prince)));
+        if (pause) emit(command('pause'));
+        else if (start) emit(command('startButton'));
+        else emit(applyFrame('step', raw));
         break;
     }
   }
 
+  const savePower = (): void => {
+    suspend();
+    const snapshot = journal.snapshot();
+    if (snapshot) savePowerMemory(id, { ...snapshot, lines, melody: fmMelody, ...(replayReady ? { runFrames: runFrames.snapshot() } : {}) });
+    else clearPowerMemory(id);
+  };
+  window.addEventListener('pagehide', () => { if (powered) savePower(); }, { signal });
+
   const setPower = (on: boolean): void => {
     if (on === powered) return;
+    if (!on) savePower();
     powered = on;
     if (on && view === 'closed') {
       view = 'full';
@@ -258,12 +338,10 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     hub.tracker.reset();
     stepper.reset();
     applyDisplay();
-    if (on) {
+    if (on && firstPower) {
+      firstPower = false;
       unlockAudio(); // кнопка ON/OFF срабатывает раньше слушателя окна: без этого сигнал заставки не успевал бы прозвучать
-      emit(mini.powerOn());
-    } else {
-      suspend();
-      mini.restart();
+      emit(command('powerOn'));
     }
   };
 
@@ -290,7 +368,7 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     'keydown',
     (event) => {
       const id = hotkeys[event.code];
-      if (!id || event.repeat || event.ctrlKey || event.altKey || event.metaKey || !isKeyboardActive()) return;
+      if (!id || event.repeat || event.ctrlKey || event.altKey || event.metaKey || view === 'closed' || ui.settings?.isOpen || !gameKeysAvailable()) return;
       event.preventDefault();
       toyPanel.hotkey(id, true);
     },
@@ -342,6 +420,10 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     },
     setMusicVolume: none,
     setMusic: none,
+    setLcdDecay: (enabled) => {
+      hub.updateSettings(s => { s.display.lcdDecay = enabled; });
+      applyDisplay();
+    },
     toggleGhost: () => {
       hub.updateSettings((s) => {
         s.display.ghost = !ghostOn();
@@ -368,6 +450,40 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     actions: panelActions,
   });
   toyPanel.bindRemote(byId('side-ctl'));
+  mountChallengeLink(byId('side-ctl'), id, () => ({
+    game: mini.gameNumber + 1, variant: mini.mode + 1, level: mini.startSettings.level, speed: mini.startSettings.speed,
+  }), signal);
+  let playback: BrickGame | null = null;
+  let playbackLines = 0;
+  let playbackMode = 0;
+  const viewer = new ReplayViewer(area, toy, signal, () => {
+    playback = null;
+    hub.resetDevices();
+    hub.tracker.reset();
+    stepper.reset();
+    refocus();
+  });
+  leaderboard = new LeaderboardCard(byId('side-ctl'), signal, (replay) => {
+    const game = replayMiniGame(replay);
+    const inputs = replayInputs(replay.frames);
+    suspend();
+    brickAudio.silence();
+    setView('full');
+    playback = game;
+    playbackLines = 0;
+    playbackMode = replay.selection.mode;
+    viewer.start({ tickHz: BRICK_TICK_HZ, step: () => {
+      const frame = inputs.next();
+      if (frame.done) return false;
+      for (const event of replayMiniStep(game, replay, frame.value)) {
+        if (event.type === 'lines') playbackLines += event.count;
+      }
+      return true;
+    } });
+    refocus();
+  });
+  selectRanking();
+  if (ranked) leaderboard.begin();
   const corner = new CornerNav(
     { devices: byId('devices'), theme: byId<HTMLButtonElement>('corner-theme') },
     {
@@ -384,15 +500,16 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
         applyDisplay();
       },
       togglePause: () => {
-        if (powered && !mini.inMenu) emit(mini.phase === 'paused' ? mini.resume() : mini.pause());
+        if (powered && !mini.inMenu) emit(mini.phase === 'paused' ? command('resume') : command('pause'));
       },
       onPointerUse: refocus,
     },
     signal,
   );
   const settings = (ui.settings = new SettingsDialog(byId<HTMLDialogElement>('settings'), hub, {
+    onDisplayChange: () => applyDisplay(),
     onOpen: () => {
-      if (powered && mini.phase === 'playing') emit(mini.pause());
+      if (powered && mini.phase === 'playing') emit(command('pause'));
       hub.resetDevices();
     },
     onClose: () => {
@@ -408,11 +525,14 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     corner.setTheme(display.theme);
     // «Сегменты экрана»: призрак погашенных сегментов можно скрыть на всех «кирпичах» с живым ЖК (Mini, FM-38, Prince).
     lcd.setGhost?.(ghostOn());
+    lcd.element.toggleAttribute('data-decay', display.lcdDecay);
     corner.setGhost(ghostOn());
+    brickAudio.setSoundProfile(display.soundProfile);
     brickAudio.setMuted(!display.sound);
     brickAudio.setVolume(display.volume);
     controls.update({
       shell: model.defaultShell,
+      lcdDecay: display.lcdDecay,
       sound: display.sound,
       volume: display.volume,
       musicVolume: musicVolumeOf(display),
@@ -428,7 +548,10 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     toy: id,
     ...(fm ? { games: FM38_GAMES } : prince ? { games: PRINCE_PANEL_GAMES } : {}),
     onChoose: (id) => {
-      if (powered) mini.selectGame(id);
+      if (powered && mini.inMenu) {
+        adapter.selectGame(id);
+        journal.select(id);
+      }
     },
     onPointerUse: refocus,
     signal,
@@ -474,8 +597,8 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
     () => {
       if (view !== 'screen') return;
       if (!powered) setPower(true);
-      else if (mini.screenStage === 'intro' || (mini.inMenu && mini.screenStage === 'menu') || mini.phase === 'over') emit(mini.start());
-      else if (mini.phase === 'paused') emit(mini.resume());
+      else if (mini.screenStage === 'intro' || (mini.inMenu && mini.screenStage === 'menu') || mini.phase === 'over') emit(command('start'));
+      else if (mini.phase === 'paused') emit(command('resume'));
     },
     { signal },
   );
@@ -559,6 +682,8 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
   };
   let lastStatus = '';
   const updateUi = (): void => {
+    selectRanking();
+    leaderboard?.personalBest(mini.hiScore);
     info.setActive(fm ? (mini.gameNumber ? 'b' : 'a') : mini.gameId);
     setData('power', powered ? 'on' : 'off');
     setData('phase', powered ? (mini.inMenu ? 'ready' : mini.phase) : 'ready');
@@ -576,6 +701,21 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
   };
   function frame(now: number): void {
     hub.poll();
+    if (viewer.active) {
+      if (hub.tracker.down) viewer.stop();
+      viewer.frame(now);
+      if (playback) {
+        const preview = playback.preview();
+        lcd.render({
+          ...MINI_LCD_OFF, powered: true, cells: playback.cells(), preview, next: preview !== null,
+          score: fm ? null : playback.score, label: fm ? null : 'score', lines: fm ? playbackLines : null, linesLabel: fm,
+          speed: playback.speed - 1, level: playback.level - 1, variant: fm ? playbackMode ? 'B' : 'A' : undefined,
+          rotate: fm, pause: playback.phase === 'paused', gameOver: playback.phase === 'over',
+          blink: Math.floor(playback.tick / 15) % 2 === 0,
+        });
+        return;
+      }
+    }
     if (powered) stepper.advance(now, tick);
     toyPanel.sync(hub.tracker.down);
     lcd.render(powered ? stateOf(now) : MINI_LCD_OFF);
@@ -588,7 +728,10 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
   applyView();
   applyDisplay();
   relabel();
-  if (powered) emit(mini.powerOn());
+  if (powered && firstPower) {
+    firstPower = false;
+    emit(command('powerOn'));
+  }
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       if (life.disposed) return;
@@ -610,5 +753,5 @@ export function startMiniBrickApp(carry?: Carry, id: 'minibrick' | 'fm38' | 'pri
   hub.attach();
   refocus();
   life.loop(frame);
-  return { dispose: () => life.dispose(), carry: () => ({ view, shell: model.defaultShell, powered }) };
+  return { dispose: () => life.dispose(), savePower: () => { if (powered) savePower(); }, carry: () => ({ view, shell: model.defaultShell, powered }) };
 }

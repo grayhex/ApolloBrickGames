@@ -1,5 +1,6 @@
 import { NATIVE_MENUS, type NativeDeviceId } from '../devices/catalog';
 import { GAMES, type GameId, type GameStatus } from '../games/catalog';
+import type { Lang } from '../input/lang';
 import { SHELLS, type Shell } from '../input/settings';
 import type { MsgKey } from './messages';
 import type { PackId } from './packs';
@@ -52,8 +53,9 @@ export interface ToyModel {
   nativeDevice?: NativeDeviceId;
   defaultEntry?: string;
   id: ToyId;
-  /** Название на корпусе и в переключателе (не переводится). */
+  /** Название модели на оригинальном корпусе. */
   name: string;
+  nameEn?: string;
   family: ToyFamily;
   /** Цвета корпуса, подтверждённые фотографиями оригинала; других игрушка не имеет. */
   shells: readonly Shell[];
@@ -156,6 +158,7 @@ export const TOYS: Record<ToyId, ToyModel> = {
     id: 'clock99',
     family: 'apollo',
     name: 'Часы+99',
+    nameEn: 'Clock+99',
     shells: ['yellow', 'red', 'white'],
     defaultShell: 'yellow',
     // Наклейка: «часы+99» — тетрис, стрельба, автогонка (и часы, по названию и кнопке TIME/GAME).
@@ -216,6 +219,7 @@ export const TOYS: Record<ToyId, ToyModel> = {
     id: 'seabattle',
     family: 'apollo',
     name: 'Морской бой',
+    nameEn: 'Sea Battle',
     shells: ['red', 'blue'],
     defaultShell: 'red',
     // Режимы A–F — по списку владельца. На наклейке напечатаны «танк, тетрис, теннис, Ромео и Джульетта»: «теннис», видимо, и есть арканоид (F) — не подтверждено.
@@ -275,6 +279,7 @@ export const TOYS: Record<ToyId, ToyModel> = {
     id: 'tank168',
     family: 'apollo',
     name: '168 в 1 танк',
+    nameEn: '168 in 1 Tank',
     shells: ['red', 'yellow'],
     defaultShell: 'red',
     // Девять игр меню по наблюдениям владельца (порядок — как в меню); на упаковке и наклейке напечатаны «танк, автогонки, тетрис, стрельба, лягушка».
@@ -396,6 +401,10 @@ export const TOYS: Record<ToyId, ToyModel> = {
   },
 };
 
+export function toyName(model: ToyModel, lang: Lang): string {
+  return lang === 'en' ? model.nameEn ?? model.name : model.name;
+}
+
 /** Отметка игры в меню устройства: номер или буква по порядку (`1`…`9`, `A`…`F`). */
 export function gameKey(model: ToyModel, index: number): string {
   return model.gameKeys === 'letters' && index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
@@ -408,19 +417,20 @@ export function engineOf(model: ToyModel): 'mario' | 'tetris' | 'exhibit' {
 }
 
 /** Игрушка из адреса: `?toy=clock99`. Без параметра и при неизвестном значении — универсальный Brick Game. */
-export function parseToy(search: string): ToyId {
-  const value = new URLSearchParams(search).get('toy');
+export function parseToy(search: string, pathname = ''): ToyId {
+  const value = /\/device\/([^/]+)\/?$/.exec(pathname)?.[1] ?? new URLSearchParams(search).get('toy');
   return TOY_IDS.find((id) => id === value) ?? DEFAULT_TOY;
 }
 
 /** Адрес страницы для игрушки: остальные параметры (отладка и т.п.) сохраняются, уровень, вид и питание — нет: другая игрушка начинается заново. */
 export function toyHref(id: ToyId, search: string, pathname = window.location.pathname): string {
   const params = new URLSearchParams(search);
-  for (const key of ['level', 'view', 'power', 'seed']) params.delete(key);
+  for (const key of ['game', 'variant', 'level', 'speed', 'view', 'power', 'seed']) params.delete(key);
   if (id === DEFAULT_TOY) params.delete('toy');
   else params.set('toy', id);
   const query = params.toString();
-  return `${pathname}${query === '' ? '' : `?${query}`}`;
+  const base = /\/device\/[^/]+\/?$/.test(pathname) ? pathname.replace(/device\/[^/]+\/?$/, '') : pathname;
+  return `${base}${query === '' ? '' : `?${query}`}`;
 }
 
 /** Все четыре цвета корпуса в одном порядке (панель «Цвет» показывает их всегда; у игрушки доступны только подтверждённые фото). */

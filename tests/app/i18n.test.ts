@@ -35,9 +35,8 @@ describe('словари интерфейса', () => {
     }
   });
 
-  it('в английском тексте нет кириллицы (кроме названия языка в подсказке переключателя)', () => {
-    for (const key of KEYS.filter((k) => k !== 'corner.langTitle')) expect(MESSAGES.en[key], key).not.toMatch(/[А-Яа-яЁё]/);
-    expect(MESSAGES.en['corner.langTitle']).toBe('Switch language to Русский');
+  it('в английском тексте нет кириллицы', () => {
+    for (const key of KEYS) expect(MESSAGES.en[key], key).not.toMatch(/[А-Яа-яЁё]/);
   });
 });
 

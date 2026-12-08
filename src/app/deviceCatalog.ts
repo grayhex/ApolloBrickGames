@@ -1,5 +1,5 @@
 import type { MsgKey } from './messages';
-import { TOY_IDS, TOYS, type ToyId } from './toys';
+import { TOY_IDS, TOYS, toyName, type ToyId } from './toys';
 
 /**
  * Каталог устройств (выпадающее меню выбора игрушки, `toySwitch.ts`): явные метаданные каждой модели — бренд и готовность.
@@ -105,11 +105,11 @@ export interface DeviceLabel {
   title: string;
 }
 
-export function deviceLabel(id: ToyId, translate: (key: MsgKey) => string): DeviceLabel {
+export function deviceLabel(id: ToyId, translate: (key: MsgKey) => string, lang: 'ru' | 'en' = 'ru'): DeviceLabel {
   const entry = deviceEntry(id);
   return {
     maker: BRAND_LABEL[entry.brand],
-    title: entry.titleKey ? translate(entry.titleKey) : (entry.title ?? TOYS[id].name),
+    title: entry.titleKey ? translate(entry.titleKey) : (entry.title ?? toyName(TOYS[id], lang)),
   };
 }
 

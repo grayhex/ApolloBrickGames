@@ -141,11 +141,11 @@ describe('сохранение настроек', () => {
   });
 
   it('настройки отображения: слой неактивных сегментов; старый цвет игнорируется, мусор заменяется значениями по умолчанию', () => {
-    expect(defaultSettings().display).toEqual({ ghost: null, sound: true, volume: 0.25, musicVolume: 0.25, music: 'original', theme: 'dark', lang: 'ru', langSet: false });
+    expect(defaultSettings().display).toEqual({ ghost: null, haptics: null, lcdDecay: false, soundProfile: 'clean', sound: true, volume: 0.25, musicVolume: 0.25, music: 'original', theme: 'dark', lang: 'ru', langSet: false });
     const saved = sanitizeSettings({ version: 1, display: { ghost: false, shell: 'red' } });
-    expect(saved.display).toEqual({ ghost: false, sound: true, volume: 0.25, musicVolume: 0.25, music: 'original', theme: 'dark', lang: 'ru', langSet: false });
+    expect(saved.display).toEqual({ ghost: false, haptics: null, lcdDecay: false, soundProfile: 'clean', sound: true, volume: 0.25, musicVolume: 0.25, music: 'original', theme: 'dark', lang: 'ru', langSet: false });
     const junk = sanitizeSettings({ version: 1, display: { ghost: 'да', shell: 'green' } });
-    expect(junk.display).toEqual({ ghost: null, sound: true, volume: 0.25, musicVolume: 0.25, music: 'original', theme: 'dark', lang: 'ru', langSet: false });
+    expect(junk.display).toEqual({ ghost: null, haptics: null, lcdDecay: false, soundProfile: 'clean', sound: true, volume: 0.25, musicVolume: 0.25, music: 'original', theme: 'dark', lang: 'ru', langSet: false });
     expect(sanitizeSettings({ version: 1, display: { sound: false } }).display.sound).toBe(false);
     expect(sanitizeSettings({ version: 1, display: { sound: 'нет' } }).display.sound).toBe(true);
     expect(sanitizeSettings({ version: 1, display: { music: 'remaster' } }).display.music).toBe('remaster');
@@ -168,9 +168,9 @@ describe('сохранение настроек', () => {
     expect(sanitizeSettings({ version: 1, display: { volume: 0.5, musicVolume: 'громко' } }).display.musicVolume).toBe(0.5);
     const storage = memoryStorage();
     const settings = defaultSettings();
-    settings.display = { ghost: true, sound: false, volume: 0.25, musicVolume: 0.6, music: 'remaster', theme: 'light', lang: 'en', langSet: true };
+    settings.display = { ghost: true, haptics: null, lcdDecay: false, soundProfile: 'clean', sound: false, volume: 0.25, musicVolume: 0.6, music: 'remaster', theme: 'light', lang: 'en', langSet: true };
     saveSettings(storage, settings);
-    expect(loadSettings(storage).display).toEqual({ ghost: true, sound: false, volume: 0.25, musicVolume: 0.6, music: 'remaster', theme: 'light', lang: 'en', langSet: true });
+    expect(loadSettings(storage).display).toEqual({ ghost: true, haptics: null, lcdDecay: false, soundProfile: 'clean', sound: false, volume: 0.25, musicVolume: 0.6, music: 'remaster', theme: 'light', lang: 'en', langSet: true });
   });
 });
 

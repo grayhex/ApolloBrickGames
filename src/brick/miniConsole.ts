@@ -5,6 +5,7 @@
  * Портрет по фото владельца держится 180 тактов, затем появляется 96.
  * Игра идёт как обычный `BrickGame`; после её конца START начинает ту же игру заново, `restart()` (RESET) возвращает в меню.
  */
+import { BRICK_SEED_STRIDE } from './console';
 import { BIG_DIGITS } from './menuArt';
 import { MINI_IDLE_STEP_TICKS } from './miniTiming';
 import { MINI_GAME_COUNT, MINI_RACING_COUNT, miniEntry } from './games/mini';
@@ -217,19 +218,22 @@ export class MiniConsole implements BrickGame {
     return this.current?.overFill ?? 0;
   }
 
+  get runSeed(): number { return (this.seed + Math.imul(this.starts, BRICK_SEED_STRIDE)) >>> 0; }
+
   /** В заставке открывает меню; в меню запускает выбранный номер; после конца игры — ту же игру заново. */
   start(): BrickEvent[] {
-    if (this.current) return this.current.start();
+    if (this.current && this.current.phase !== 'over') return this.current.start();
     if (this.stage === 'intro') {
       this.stage = 'menu';
       this.stageTicks = 0;
       return [{ type: 'move' }];
     }
     const { def, mode } = miniEntry(this.number);
+    const hiScore = this.current?.hiScore ?? this.hiOf(this.number);
     this.starts++;
     this.current = def.create({
-      seed: (this.seed + Math.imul(this.starts, 0x9e3779b1)) >>> 0,
-      hiScore: this.hiOf(this.number),
+      seed: this.runSeed,
+      hiScore,
       speed: this.menuSpeed + 1,
       level: this.menuLevel + 1,
       levelLimit: MINI_LEVEL_LIMIT,

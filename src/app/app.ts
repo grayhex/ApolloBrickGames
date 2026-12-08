@@ -1,6 +1,9 @@
+import { mountChallengeLink } from './challenge';
+import { replayInputs, replayMario, RunFrames, type RunReplay } from '../leaderboards/replay';
+import { ReplayViewer } from './replayViewer';
+import { clearPowerMemory, gameKeysAvailable, readPowerMemory, savePowerMemory } from './powerMemory';
 import { LeaderboardCard } from './leaderboard';
 import { screenSize, type ContentPack } from '../content/schema';
-import type { AudioPort } from '../audio/audio';
 import { WebAudioPort } from '../audio/beeper';
 import { remasterSources } from '../audio/remaster';
 import { SoundDirector } from '../audio/director';
@@ -8,6 +11,7 @@ import {
   actionBit,
   actionsIn,
   createContext,
+  CORE_ACTIONS,
   DEMO_BEHAVIORS,
   Game,
   timerUnits,
@@ -144,16 +148,24 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     srStatus: byId<HTMLElement>('sr-status'),
     lcdWindow: byId<HTMLElement>('lcd-window'),
     canvas: byId<HTMLCanvasElement>('screen'),
+    settings: byId<HTMLDialogElement>('settings'),
+  };
+
+  const params = new URLSearchParams(window.location.search);
+  const debugChrome = routeName === 'tech' || params.get('debug') === '1';
+  if (debugChrome) {
+    const { mountTechChrome } = await import('./techChrome');
+    life.onDispose(mountTechChrome(refs.arena, refs.gameArea));
+  }
+  const tech = debugChrome ? {
     overlay: byId<HTMLElement>('overlay'),
     overlayTitle: byId<HTMLElement>('overlay-title'),
     overlayHint: byId<HTMLElement>('overlay-hint'),
     overlayAction: byId<HTMLButtonElement>('overlay-action'),
-    focusHint: byId<HTMLElement>('focus-hint'),
     badge: byId<HTMLElement>('badge'),
     subtitle: byId<HTMLElement>('subtitle'),
     rowTimer: byId<HTMLElement>('row-timer'),
     controlsHint: byId<HTMLElement>('controls-hint'),
-    debugToggle: byId<HTMLElement>('debug-toggle'),
     ghostToggle: byId<HTMLElement>('ghost-toggle'),
     chkGhost: byId<HTMLInputElement>('chk-ghost'),
     chkSound: byId<HTMLInputElement>('chk-sound'),
@@ -173,54 +185,81 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     chkCollisions: byId<HTMLInputElement>('chk-collisions'),
     btnStep: byId<HTMLButtonElement>('btn-step'),
     btnDebugRestart: byId<HTMLButtonElement>('btn-debug-restart'),
-    settings: byId<HTMLDialogElement>('settings'),
-  };
+  } : null;
   // Нижняя половина Crocodile Mario отлита так же, как у других складных Apollo (владелец): форма кнопок, крестовины и отверстий динамика — общая (`seaBody.ts`), подписи и цвета свои.
   if (route.lid) applySeaBody(refs.base, TOYS.mario);
 
   // Вид страницы: игрушка (комната, клип) или техническая страница. `?debug` возвращает панели разработчика.
   document.body.dataset['chrome'] = route.lid ? 'toy' : 'tech';
-  if (new URLSearchParams(window.location.search).has('debug')) {
+  if (debugChrome) {
     document.body.dataset['debug'] = '';
+    life.onDispose(() => { delete document.body.dataset['debug']; });
+  }
+  if (params.has('debug')) {
     // Отладка (`?debug`): текущая игра ядра доступна из консоли и тестов как `window.__game` (телепорт героя, проверка состояния) — продукт её не использует.
     Object.defineProperty(window, '__game', { configurable: true, get: () => game });
+    life.onDispose(() => { Reflect.deleteProperty(window, '__game'); });
   }
   if (!route.lid) document.title = 'Crocodile Mario — движок (демо)';
 
-  // Подписи маршрута ставятся до загрузки данных, чтобы страница не «мигала».
-  refs.badge.textContent = route.badge;
-  refs.subtitle.textContent = route.subtitle;
-  refs.btnRestart.textContent = route.restartLabel;
-  refs.routeLink.href = route.otherRoute.hash;
-  refs.routeLink.textContent = route.otherRoute.label;
-  // Отладка — для разработки: в основной комнате флажок скрыт, `?debug` его возвращает.
-  refs.debugToggle.hidden = routeName !== 'tech' && !new URLSearchParams(window.location.search).has('debug');
+  if (tech) {
+    tech.badge.textContent = route.badge;
+    tech.subtitle.textContent = route.subtitle;
+    tech.btnRestart.textContent = route.restartLabel;
+    tech.routeLink.href = route.otherRoute.hash;
+    tech.routeLink.textContent = route.otherRoute.label;
+  }
 
   // ── Данные: статические JSON, проверка при загрузке ──────────────────────
   const { pack, assets, assetWarnings } = await loadRoute(routeName);
   for (const warning of assetWarnings) console.warn(warning);
 
   // Контекст, игра, эффекты, сценарий входа и сессия пересоздаются при выборе другого уровня (см. launch).
-  const params = new URLSearchParams(window.location.search);
   // Вид игрушки: всегда начинается закрытой (не сохраняется); `?view=full|screen` и `?power=on` открывают сразу — для ссылок и тестов.
   // Игрушка, на которую перешли с другой на странице, продолжает с тем же видом и питанием (`carryIn`).
   let view: View = route.lid ? (carryIn?.view ?? parseView(params.get('view'), params.get('power') === 'on')) : 'full';
   // Питание (ON/OFF): игрушка при открытии страницы выключена; `?power=on` включает сразу. Технические страницы всегда включены.
   let powered = !route.lid || (carryIn ? carryIn.powered : params.get('power') === 'on');
   if (powered && view === 'closed') view = 'full'; // включённая игрушка не бывает закрытой, даже по адресу `?view=closed&power=on`
-  const start = startingLevel(pack, params.get('level')); // `?level=N` открывает уровень N (1–9) сразу
-  let ctx = createContext(start.pack);
+  const memory = route.lid && !params.has('level') ? readPowerMemory('mario') as {
+    firstLevel?: unknown; state?: unknown; user?: ContentPack['levels'][number]; projectId?: unknown;
+    entry?: ReturnType<EntryScript['snapshot']>; frames?: unknown; unranked?: boolean;
+  } | null : null;
+  const initial = startingLevel(pack, params.get('level'));
+  let start = initial;
+  let savedGame: Game | null = null;
+  if (memory && typeof memory.firstLevel === 'string' && typeof memory.state === 'string') {
+    try {
+      const source = memory.user && typeof memory.projectId === 'string'
+        ? { ref: { kind: 'user', projectId: memory.projectId } as const, pack: userPack(pack, memory.user) }
+        : startingLevel(pack, memory.firstLevel);
+      savedGame = Game.restore(createContext(source.pack), memory.state);
+      start = source;
+    } catch {
+      clearPowerMemory('mario');
+    }
+  }
+  let currentPack = start.pack;
+  let runFrames = new RunFrames();
+  let unranked = false;
+  if (savedGame) {
+    try { runFrames = RunFrames.restore(memory?.frames); }
+    catch { unranked = true; }
+    unranked ||= memory?.unranked === true;
+    marioPartyStarted = savedGame.state.gameStarted && savedGame.state.phase !== 'completed' && savedGame.state.phase !== 'gameOver';
+  } // `?level=N` открывает уровень N (1–9) сразу
+  let ctx = savedGame?.ctx ?? createContext(start.pack);
   const seed = Number.parseInt(params.get('seed') ?? '', 10) || 1;
-  let game = new Game(ctx, seed);
+  let game = savedGame ?? new Game(ctx, seed);
   const renderer = new Renderer(refs.canvas, pack.screen, assets);
   // Презентационные эффекты (отскок перекладины, интро участка) — только отрисовка, симуляцию не меняют.
-  let effects = new LevelEffects(pack.animations ?? null, { viewport: pack.screen.viewport, intro: true });
+  let effects = new LevelEffects(pack.animations ?? null, { viewport: pack.screen.viewport, intro: !savedGame });
   let fx: EffectsFrame = NO_EFFECTS;
   const { sprites } = pack.manifest;
-  refs.rowTimer.hidden = ctx.rules.params.timerLimitTicks <= 0;
+  if (tech) tech.rowTimer.hidden = ctx.rules.params.timerLimitTicks <= 0;
   const contentLine = (source: ContentPack): string =>
     `Контент: ${source.manifest.title} (id ${source.manifest.id}, v${source.manifest.version}); правила ${source.rules.id} v${source.rules.version}; ${ctx.rules.params.tickRateHz} тактов/с — значения демо, не установленные параметры оригинала.`;
-  refs.statusContent.textContent = contentLine(pack);
+  if (tech) tech.statusContent.textContent = contentLine(pack);
 
   // ── Состояние оболочки ───────────────────────────────────────────────────
   let suspendReason: SuspendReason = null;
@@ -230,14 +269,8 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   let fps = 0;
   let lastFrameTime: number | null = null;
 
-  // Клавиатура принадлежит игре, пока не открыт диалог и фокус не в кнопке/поле страницы: на пустом месте
-  // страницы или на игровой области клавиши работают без предварительного клика.
-  const isKeyboardActive = (): boolean => {
-    if (settingsDialog.isOpen || infoPanel?.boxOpen) return false;
-    if (view === 'closed') return false; // пока крышка закрыта, игре клавиши не принадлежат: Enter или пробел открывают игрушку
-    const active = document.activeElement;
-    return active === null || active === document.body || refs.gameArea.contains(active);
-  };
+  const isKeyboardActive = (): boolean =>
+    powered && view !== 'closed' && session.context !== 'menu' && gameKeysAvailable();
 
   const hub = new InputHub({
     keyboardTarget: window,
@@ -266,7 +299,7 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
 
   // Звук: мелодия и эффекты, восстановленные по записи со звуком (src/audio); включается настройкой и жестом пользователя (политика браузеров).
   // Музыка «Ремастер» — готовая запись public/audio/remaster.m4a (грузится при первом выборе; нет файла — звучит оригинал).
-  const audio: AudioPort & { unlock(): void } = new WebAudioPort({
+  const audio = new WebAudioPort({
     muted: !hub.settings.display.sound,
     volume: hub.settings.display.volume,
     musicVolume: musicVolumeOf(hub.settings.display),
@@ -281,14 +314,14 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   const stepper = new FixedStepper(1000 / ctx.rules.params.tickRateHz);
 
   const onEvents = (events: readonly GameEvent[]): void => {
-    if(!marioPartyStarted&&events.some(event=>event.type==='phaseChanged'&&event.to==='playing'&&event.from==='ready')){
+    if(!marioPartyStarted&&events.some(event=>event.type==='phaseChanged'&&event.to==='playing')){
       marioPartyStarted = true;
-      leaderboard?.select({gameId:'mario',mode:0,toyId:'mario'},currentLevel.kind==='original'&&game.state.levelId===slots.find(slot=>slot.number===1)?.levelId&&game.state.lives===ctx.rules.params.lives&&game.state.score===0);
+      leaderboard?.select({gameId:'mario',mode:0,toyId:'mario'},!unranked && ctx.firstLevel === pack.manifest.firstLevel && currentLevel.kind === 'original' && game.state.lives === ctx.rules.params.lives && game.state.score === 0);
       leaderboard?.begin();
     }
-    if(events.some(event=>event.type==='secretLives')){leaderboard?.cancel();leaderboard?.select({gameId:'mario',mode:0,toyId:'mario'},false);}
+    if(events.some(event=>event.type==='secretLives')){unranked = true;leaderboard?.cancel();leaderboard?.select({gameId:'mario',mode:0,toyId:'mario'},false);}
     if(events.some(event=>event.type==='gameOver'||event.type==='gameCompleted')){
-      leaderboard?.finish(game.state.score);
+      leaderboard?.finish(game.state.score, game.state.seed, runFrames.snapshot(), ctx);
       marioPartyStarted = false;
     }
     for (const event of events) {
@@ -310,8 +343,9 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     }
   };
 
-  let entry = new EntryScript(pack.animations?.entry);
-  entry.arm(game.state.levelId);
+  let entry = new EntryScript(start.ref.kind === 'user' ? null : pack.animations?.entry);
+  if (savedGame) entry.restore(memory?.entry);
+  else entry.arm(game.state.levelId);
   // События и фазы движка → эффекты и мелодия; мелодия ждёт конца сценария входа (там герой выпрыгивает из ямы).
   const director = new SoundDirector({
     audio,
@@ -326,6 +360,16 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
       stepper,
       entry,
       onEvents,
+      onInput: (frame) => {
+        if (!route.lid) return;
+        const terminal = game.state.phase === 'completed' || game.state.phase === 'gameOver';
+        if (terminal) {
+          if (!(frame.pressed & actionBit('start'))) return;
+          runFrames = new RunFrames();
+          unranked = false;
+        }
+        runFrames.push({ ...frame, held: frame.held & CORE_ACTIONS });
+      },
       onMenuInput: handleMenuInput,
       resetDevices: () => hub.resetDevices(),
     });
@@ -346,6 +390,7 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     signal,
     onOpen: openMenu,
     onClose: closeMenu,
+    onDisplayChange: () => applyDisplay(),
   });
 
   function refocusGame(): void {
@@ -402,9 +447,11 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     const { display } = hub.settings;
     refs.toy.dataset['shell'] = currentShell;
     refs.arena.dataset['shell'] = currentShell;
-    refs.chkGhost.checked = ghostOn();
+    if (tech) tech.chkGhost.checked = ghostOn();
     renderer.setGhost(ghostOn());
-    refs.chkSound.checked = display.sound;
+    renderer.setDecay(display.lcdDecay);
+    if (tech) tech.chkSound.checked = display.sound;
+    audio.setSoundProfile(display.soundProfile);
     audio.setMuted(!display.sound);
     audio.setVolume(display.volume);
     audio.setMusicVolume(musicVolumeOf(display));
@@ -415,6 +462,7 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     refs.gameArea.dataset['music'] = display.music;
     controls?.update({
       shell: currentShell,
+      lcdDecay: display.lcdDecay,
       sound: display.sound,
       volume: display.volume,
       musicVolume: musicVolumeOf(display),
@@ -456,7 +504,7 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   const bundled = bundledLevels(pack);
   // Спидран: порядок прохождения — оригинальные уровни пакета; забег начинается с того уровня, что запущен.
   const speedrun = new Speedrun(slots.flatMap((slot) => (slot.levelId ? [slot.levelId] : [])), game.state.levelId);
-  let currentLevel: LevelRef = start.ref;
+  let currentLevel: LevelRef = refAfterLevelStart(start.ref, slots, game.state.levelId);
   let userLevels: readonly UserLevel[] = [];
   const libraryTarget: LibraryTarget = {
     packName: route.packName,
@@ -502,6 +550,9 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     leaderboard?.cancel();
     const original = ref.kind !== 'user'; // интро и сценарий входа — у уровней пакета (оригинальных и готовых); карта из редактора стартует сразу
     session.suspend();
+    runFrames = new RunFrames();
+    unranked = false;
+    currentPack = source;
     ctx = createContext(source);
     game = new Game(ctx, seed);
     effects = new LevelEffects(pack.animations ?? null, { viewport: pack.screen.viewport, intro: original });
@@ -521,7 +572,7 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     hub.resetDevices();
     hub.tracker.reset();
     stepper.reset();
-    refs.statusContent.textContent = contentLine(source);
+    if (tech) tech.statusContent.textContent = contentLine(source);
     speedrun.reset(game.state.levelId);
     currentLevel = ref;
     leaderboard?.select({gameId:'mario',mode:0,toyId:'mario'},ref.kind==='original'&&ref.number===1);
@@ -560,6 +611,10 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
         audio.play('confirm'); // отклик на касание: пока игра не идёт, смена музыки на слух иначе незаметна (при выключенном звуке молчит)
       }
     },
+    setLcdDecay: (enabled) => {
+      hub.updateSettings(s => { s.display.lcdDecay = enabled; });
+      applyDisplay();
+    },
     toggleGhost: () => {
       hub.updateSettings((s) => {
         s.display.ghost = !ghostOn();
@@ -593,11 +648,45 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   };
   const controls = route.lid
     ? new ControlPanel(refs.sideCtl, {
-      shells: TOYS.mario.shells, slots, bundled, actions: panelActions, tickRateHz: ctx.rules.params.tickRateHz, onPointerUse: refocusGame, remote: ['onoff', 'sp'], signal,
+      shells: TOYS.mario.shells, slots, bundled, actions: panelActions, tickRateHz: ctx.rules.params.tickRateHz, onPointerUse: refocusGame, remote: ['onoff', 'sp', 'reset'], signal,
     })
     : null;
   // Угловое меню: индикатор клавиатуры/геймпада и смена фона — рядом с языком, настройками и справкой.
-  if(route.lid){leaderboard=new LeaderboardCard(refs.sideCtl,signal);leaderboard.select({gameId:'mario',mode:0,toyId:'mario'},currentLevel.kind==='original'&&currentLevel.number===1);}
+  let playbackGame: Game | null = null;
+  const viewer = route.lid ? new ReplayViewer(refs.gameArea, refs.toy, signal, () => {
+    playbackGame = null;
+    hub.resetDevices();
+    hub.tracker.reset();
+    stepper.reset();
+    refocusGame();
+  }) : null;
+  const watch = (replay: RunReplay): void => {
+    const playback = replayMario(replay, createContext(pack));
+    session.suspend();
+    director.reset();
+    setView('full');
+    playbackGame = playback;
+    const inputs = replayInputs(replay.frames);
+    viewer?.start({
+      tickHz: playback.ctx.rules.params.tickRateHz,
+      step: () => {
+        const frame = inputs.next();
+        if (frame.done) return false;
+        playback.step(frame.value);
+        return true;
+      },
+    });
+    refocusGame();
+  };
+  if (route.lid) {
+    mountChallengeLink(refs.sideCtl, 'mario', () => currentLevel.kind === 'user' ? null : ({
+      game: 1, variant: 1, level: currentPack.manifest.firstLevel, speed: 0,
+    }), signal);
+    leaderboard = new LeaderboardCard(refs.sideCtl, signal, watch);
+    leaderboard.select({gameId:'mario',mode:0,toyId:'mario'}, !unranked && ctx.firstLevel === pack.manifest.firstLevel && currentLevel.kind === 'original');
+    if (marioPartyStarted && !unranked) leaderboard.begin();
+  }
+
 
   const corner = route.lid ? new CornerNav({ devices: refs.devices, theme: refs.cornerTheme }, { toggleTheme, toggleGhost: panelActions.toggleGhost, togglePause: () => { if (!powered) return; if (game.state.phase === 'playing') session.requestPause(); else if (game.state.phase === 'paused') session.requestStart(); }, onPointerUse: refocusGame }, signal) : null;
 
@@ -628,43 +717,18 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   window.addEventListener('resize', resize, { signal });
   resize();
 
-  refs.overlayAction.addEventListener('click', () => {
-    session.requestStart();
-    refocusGame();
-  }, { signal });
-  refs.btnPause.addEventListener('click', () => {
-    if (game.state.phase === 'playing') session.requestPause();
-    else if (game.state.phase === 'paused') session.requestStart();
-    refocusGame();
-  }, { signal });
   const restart = (): void => {
     marioPartyStarted = false;
     leaderboard?.cancel();
     suspendReason = null;
     director.reset(); // явный рестарт — не возрождение после гибели: обрывает звучащую гибель и снова с фанфары
+    if (route.lid) clearPowerMemory('mario');
+    runFrames = new RunFrames();
+    unranked = false;
     session.restart();
     speedrun.reset(game.state.levelId);
     refocusGame();
   };
-  refs.btnRestart.addEventListener('click', restart, { signal });
-  refs.btnDebugRestart.addEventListener('click', restart, { signal });
-  refs.btnSettings.addEventListener('click', () => settingsDialog.open(), { signal });
-  refs.btnStep.addEventListener('click', () => {
-    session.stepWhilePaused();
-    refocusGame();
-  }, { signal });
-  // Слой неактивных сегментов: значение по умолчанию задаёт профиль экрана, выбор пользователя сохраняется.
-  refs.ghostToggle.hidden = !renderer.hasGhostLayer;
-  refs.chkGhost.addEventListener('change', () => {
-    hub.updateSettings((s) => {
-      s.display.ghost = refs.chkGhost.checked;
-    });
-    applyDisplay();
-    refocusGame();
-  }, { signal });
-  refs.chkDebug.addEventListener('change', () => {
-    refs.debug.hidden = !refs.chkDebug.checked;
-  }, { signal });
   /** Включить или выключить звук (кнопка SOUND, флажок, настройки). */
   const setSound = (on: boolean): void => {
     hub.updateSettings((s) => {
@@ -674,10 +738,40 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     audio.unlock();
     audio.play('confirm'); // короткий сигнал-подтверждение (при выключении звука молчит)
   };
-  refs.chkSound.addEventListener('change', () => {
-    setSound(refs.chkSound.checked);
-    refocusGame();
-  }, { signal });
+  if (tech) {
+    tech.overlayAction.addEventListener('click', () => {
+      session.requestStart();
+      refocusGame();
+    }, { signal });
+    tech.btnPause.addEventListener('click', () => {
+      if (game.state.phase === 'playing') session.requestPause();
+      else if (game.state.phase === 'paused') session.requestStart();
+      refocusGame();
+    }, { signal });
+    tech.btnRestart.addEventListener('click', restart, { signal });
+    tech.btnDebugRestart.addEventListener('click', restart, { signal });
+    tech.btnSettings.addEventListener('click', () => settingsDialog.open(), { signal });
+    tech.btnStep.addEventListener('click', () => {
+      session.stepWhilePaused();
+      refocusGame();
+    }, { signal });
+    // Слой неактивных сегментов: значение по умолчанию задаёт профиль экрана, выбор пользователя сохраняется.
+    tech.ghostToggle.hidden = !renderer.hasGhostLayer;
+    tech.chkGhost.addEventListener('change', () => {
+      hub.updateSettings((s) => {
+        s.display.ghost = tech.chkGhost.checked;
+      });
+      applyDisplay();
+      refocusGame();
+    }, { signal });
+    tech.chkDebug.addEventListener('change', () => {
+      tech.debug.hidden = !tech.chkDebug.checked;
+    }, { signal });
+    tech.chkSound.addEventListener('change', () => {
+      setSound(tech.chkSound.checked);
+      refocusGame();
+    }, { signal });
+  }
   applyView();
   applyDisplay();
   void refreshUserLevels();
@@ -705,36 +799,38 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   }, { signal });
 
   // ── Питание и кнопки корпуса ─────────────────────────────────────────────
-  // ON/OFF: выключенная игрушка — пустой экран и погасшие светодиоды; включение начинает всё с начала.
-  // Игрушка при открытии страницы выключена: включает кнопка ON/OFF (клавиша O); `?power=on` включает сразу (для ссылок и тестов).
-  // Технические страницы кнопок корпуса не показывают — они всегда включены.
+  const savePower = (): void => {
+    session.suspend();
+    savePowerMemory('mario', {
+      firstLevel: currentPack.manifest.firstLevel,
+      state: game.serialize(),
+      entry: entry.snapshot(),
+      frames: runFrames.snapshot(),
+      unranked,
+      ...(currentLevel.kind === 'user' ? { user: currentPack.levels[0], projectId: currentLevel.projectId } : {}),
+    });
+  };
+  if (route.lid) window.addEventListener('pagehide', () => { if (powered) savePower(); }, { signal });
   refs.toy.dataset['power'] = powered ? 'on' : 'off';
   const setPower = (on: boolean): void => {
     if (on === powered) return;
+    if (!on) savePower();
     powered = on;
-    marioPartyStarted = false;
-    leaderboard?.cancel();
     if (on && view === 'closed') {
       view = 'full';
       applyView();
     }
     refs.toy.dataset['power'] = on ? 'on' : 'off';
-    applyDisplay(); // «Свёрнута» на пульте доступна, только пока игрушка выключена
+    applyDisplay();
     suspendReason = null;
     director.reset();
-    if (on) {
-      session.restart();
-      speedrun.reset(game.state.levelId);
-      hub.tracker.reset();
-    } else {
-      session.suspend();
-      audio.play('powerOff'); // щелчок выключения (после silence: этот эффект самый сильный)
-    }
+    if (!on) audio.play('powerOff');
   };
   const toy = new ToyPanel(refs.toy, hub, {
     phase: () => game.state.phase,
     powered: () => powered,
     onPower: () => setPower(!powered),
+    onReset: restart,
     onSound: () => setSound(!hub.settings.display.sound),
   });
   if (controls) toy.bindRemote(refs.sideCtl);
@@ -742,7 +838,7 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   const hotkeys: Record<string, 'onoff' | 'sound'> = { KeyO: 'onoff', KeyM: 'sound' };
   const hotkeyAllowed = (event: KeyboardEvent): 'onoff' | 'sound' | null => {
     const id = hotkeys[event.code];
-    if (!id || event.ctrlKey || event.altKey || event.metaKey || !isKeyboardActive()) return null;
+    if (!id || event.ctrlKey || event.altKey || event.metaKey || view === 'closed' || session.context === 'menu' || !gameKeysAvailable()) return null;
     return boundSources(hub.settings.keyboard).has(keySource(event.code)) ? null : id; // занято привязкой игры — не трогаем
   };
   window.addEventListener('keydown', (event) => {
@@ -825,18 +921,18 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     }
   };
 
-  const setText = {
-    keyboard: cachedText(refs.statusKeyboard),
-    gamepad: cachedText(refs.statusGamepad),
-    timer: cachedText(refs.statusTimer),
-    hint: cachedText(refs.controlsHint),
-    overlayTitle: cachedText(refs.overlayTitle),
-    overlayHint: cachedText(refs.overlayHint),
-    debug: cachedText(refs.debugText),
-    status: cachedText(refs.srStatus),
-    pause: cachedText(refs.btnPause),
-    warning: cachedText(refs.statusWarning),
-  };
+  const setStatus = cachedText(refs.srStatus);
+  const setTechText = tech ? {
+    keyboard: cachedText(tech.statusKeyboard),
+    gamepad: cachedText(tech.statusGamepad),
+    timer: cachedText(tech.statusTimer),
+    hint: cachedText(tech.controlsHint),
+    overlayTitle: cachedText(tech.overlayTitle),
+    overlayHint: cachedText(tech.overlayHint),
+    debug: cachedText(tech.debugText),
+    pause: cachedText(tech.btnPause),
+    warning: cachedText(tech.statusWarning),
+  } : null;
   /** Короткое состояние для скринридеров (на экране текста нет). */
   const statusLine = (phase: Phase): string =>
     phase === 'playing' ? '' : t(`status.${phase}`);
@@ -874,42 +970,42 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
     setData('cameraX', camera.x);
     setData('intro', fx.intro ? 'on' : 'off');
     showLeds(powered ? ledState(s.phase, s.tick, audio.ledBeat()) : { red: false, yellow: false, green: false });
-    setText.status(powered ? statusLine(s.phase) : t('status.off'));
+    setStatus(powered ? statusLine(s.phase) : t('status.off'));
+
+    corner?.setDevices(deviceView(gamepadStatus, hub.lastDevice));
+    corner?.setPaused(powered && s.phase === 'paused');
+    if (!tech || !setTechText) return;
+    const setText = setTechText;
 
     // Пока идёт интро участка, оверлей «Старт» не закрывает поле (Enter всё равно запускает игру).
     const overlay = fx.intro ? null : overlayView(s, suspendReason);
-    if (refs.overlay.hidden !== (overlay === null)) refs.overlay.hidden = overlay === null;
+    if (tech.overlay.hidden !== (overlay === null)) tech.overlay.hidden = overlay === null;
     if (overlay) {
       setText.overlayTitle(overlay.title);
       setText.overlayHint(overlay.hint);
-      if (refs.overlayAction.hidden !== (overlay.action === null)) refs.overlayAction.hidden = overlay.action === null;
-      if (overlay.action !== null && refs.overlayAction.textContent !== overlay.action) {
-        refs.overlayAction.textContent = overlay.action;
+      if (tech.overlayAction.hidden !== (overlay.action === null)) tech.overlayAction.hidden = overlay.action === null;
+      if (overlay.action !== null && tech.overlayAction.textContent !== overlay.action) {
+        tech.overlayAction.textContent = overlay.action;
       }
     }
 
     setText.pause(s.phase === 'paused' ? 'Продолжить' : 'Пауза');
     const pauseDisabled = s.phase !== 'playing' && s.phase !== 'paused';
-    if (refs.btnPause.disabled !== pauseDisabled) refs.btnPause.disabled = pauseDisabled;
+    if (tech.btnPause.disabled !== pauseDisabled) tech.btnPause.disabled = pauseDisabled;
 
-    const keyboardActive = isKeyboardActive();
-    const hintHidden = keyboardActive || settingsDialog.isOpen;
-    if (refs.focusHint.hidden !== hintHidden) refs.focusHint.hidden = hintHidden;
-    setText.keyboard(keyboardStatusText(keyboardActive));
+    setText.keyboard(keyboardStatusText(isKeyboardActive()));
     const setup = gamepadStatus.kind === 'active' && needsGamepadSetup(hub.settings, gamepadStatus.pad);
     setText.gamepad(gamepadStatusText(gamepadStatus, setup));
-    corner?.setDevices(deviceView(gamepadStatus, hub.lastDevice));
-    corner?.setPaused(powered && s.phase === 'paused');
     setText.hint(controlsHint(hub.settings.keyboard, route.fireHint));
     setText.timer(timerText(s, timerUnitTicks(ctx.rules), ctx.rules.params.timerLimitTicks, ctx.rules.params.timerUnitTicks ? 'ед.' : 'с'));
 
     const warnings: string[] = [...assetWarnings];
     if (!hub.settingsPersisted) warnings.push('Настройки не сохраняются: хранилище браузера недоступно.');
-    if (refs.statusWarning.hidden !== (warnings.length === 0)) refs.statusWarning.hidden = warnings.length === 0;
+    if (tech.statusWarning.hidden !== (warnings.length === 0)) tech.statusWarning.hidden = warnings.length === 0;
     setText.warning(warnings.join(' '));
 
-    if (refs.btnStep.disabled !== (s.phase !== 'paused')) refs.btnStep.disabled = s.phase !== 'paused';
-    if (!refs.debug.hidden) {
+    if (tech.btnStep.disabled !== (s.phase !== 'paused')) tech.btnStep.disabled = s.phase !== 'paused';
+    if (!tech.debug.hidden) {
       const { hero } = s;
       const last = session.lastFrame;
       setText.debug(
@@ -928,8 +1024,23 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
 
   function frame(now: number): void {
     if (lastFrameTime !== null && now > lastFrameTime) fps = fps * 0.9 + (1000 / (now - lastFrameTime)) * 0.1;
+    const dt = lastFrameTime === null ? 0 : now - lastFrameTime;
     lastFrameTime = now;
 
+    if (viewer?.active && playbackGame) {
+      hub.poll();
+      if (hub.tracker.down) viewer.stop();
+      viewer.frame(now);
+      if (playbackGame) {
+        const { state } = playbackGame;
+        const level = effectsWorld(playbackGame.ctx, state)?.level ?? playbackGame.level.def;
+        renderer.render({ state, level, camera: centerCamera(state.hero, {
+          levelWidth: level.width, levelHeight: level.height,
+          columns: pack.screen.viewport.columns, rows: pack.screen.viewport.rows,
+        }), sprites, debug: { grid: false, collisions: false }, time: timerUnits(playbackGame.ctx.rules, state) }, dt);
+        return;
+      }
+    }
     hub.poll(); // опрос геймпада — каждый кадр, в том числе на паузе (там ждём команду продолжения)
     if (powered) session.frame(now);
     director.frame(); // мелодия стартует, когда игрок получил управление; порт планирует звук на ~0,3 с вперёд
@@ -963,11 +1074,11 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
       level,
       camera,
       sprites,
-      debug: { grid: refs.chkGrid.checked, collisions: refs.chkCollisions.checked },
+      debug: { grid: tech?.chkGrid.checked ?? false, collisions: tech?.chkCollisions.checked ?? false },
       effects: fx,
       time: timerUnits(ctx.rules, game.state),
     };
-    renderer.render(lastScene);
+    renderer.render(lastScene, dt);
     applyGlitch(now);
     updateUi();
     controls?.setRun(speedrun.view(game.state.worldTick));
@@ -977,6 +1088,7 @@ export async function startApp(routeName: 'room' | 'tech', carryIn?: Carry): Pro
   life.loop(frame);
   return {
     dispose: () => life.dispose(),
+    savePower: () => { if (route.lid && powered) savePower(); },
     carry: () => ({ view, shell: currentShell, powered }),
   };
 }

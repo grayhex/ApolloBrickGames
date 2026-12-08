@@ -155,7 +155,7 @@ export function mountToySwitch(nav: HTMLElement, current: ToyId, onSelect: (id: 
   const visible = (): HTMLAnchorElement[] => [...list.querySelectorAll<HTMLAnchorElement>('.devpick__item:not([hidden]) .devpick__card')];
 
   const paintTrigger = (): void => {
-    const label = deviceLabel(active, t);
+    const label = deviceLabel(active, t, getLang());
     const ready = deviceEntry(active).readiness;
     const status = readyIcon(ready);
     const statusLabel = setReadyText(status, ready);
@@ -169,7 +169,7 @@ export function mountToySwitch(nav: HTMLElement, current: ToyId, onSelect: (id: 
   const neighbour = (delta: -1 | 1): ToyId => order[(order.indexOf(active) + delta + order.length) % order.length]!;
   const paintSteps = (): void => {
     for (const [button, delta, key] of [[prev, -1, 'picker.prev'], [next, 1, 'picker.next']] as const) {
-      const label = deviceLabel(neighbour(delta), t);
+      const label = deviceLabel(neighbour(delta), t, getLang());
       const name = `${label.maker} ${label.title}`;
       button.setAttribute('aria-label', t(key, { name }));
       button.title = t(key, { name });
@@ -190,7 +190,7 @@ export function mountToySwitch(nav: HTMLElement, current: ToyId, onSelect: (id: 
 
   const paintCards = (): void => {
     for (const [id, card] of cards) {
-      const label = deviceLabel(id, t);
+      const label = deviceLabel(id, t, getLang());
       const ready = deviceEntry(id).readiness;
       card.maker.textContent = label.maker;
       card.model.textContent = label.title;

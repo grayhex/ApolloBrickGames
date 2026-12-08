@@ -2,8 +2,8 @@ import { applyNativeModel } from './nativeModel';
 import { applyBrickGame } from './brickGameModel';
 import { applySeaBody } from './seaBody';
 import { h, svg } from './dom';
-import { t } from './i18n';
-import { keyLabel, type ToyModel } from './toys';
+import { getLang, t } from './i18n';
+import { keyLabel, toyName, type ToyModel } from './toys';
 import type { ToyKeyId } from './toy';
 
 /**
@@ -74,7 +74,6 @@ export function applyToyModel(model: ToyModel, refs: ToyModelRefs): void {
   toy.dataset['model'] = model.id;
   toy.dataset['deco'] = model.deco;
   arena.dataset['model'] = model.id;
-  document.title = `${model.name} — Brick Game Online`;
   if (model.nativeDevice) { applyNativeModel(refs,model); relabelKeys(model,base); return; }
   if (model.universal) { applyBrickGame(refs, model); relabelKeys(model, base); return; }
 
@@ -106,7 +105,7 @@ export function applyToyModel(model: ToyModel, refs: ToyModelRefs): void {
 
   // ── Подбородок: наклейка вместо логотипа Crocodile Mario ───────────────
   for (const logo of base.querySelectorAll('.base__logo')) logo.remove();
-  base.append(h('img', { class: 'base__sticker', src: `${import.meta.env.BASE_URL}brand/sticker-${model.id}.webp`, width: '760', height: '420', alt: model.name }));
+  base.append(h('img', { class: 'base__sticker', src: `${import.meta.env.BASE_URL}brand/sticker-${model.id}.webp`, width: '760', height: '420', alt: toyName(model, getLang()) }));
 
   // ── Крышка: рамка и орнамент, светодиоды ────────────────────────────────
   lid.querySelector('.lid__art')?.remove();
@@ -117,6 +116,8 @@ export function applyToyModel(model: ToyModel, refs: ToyModelRefs): void {
 
 /** Подписи кнопок на текущем языке (после смены языка). */
 export function relabelKeys(model: ToyModel, base: HTMLElement): void {
+  base.querySelector('.base__sticker')?.setAttribute('alt', toyName(model, getLang()));
+  base.querySelector('[data-action="reset"]')?.setAttribute('aria-label', `RESET — ${t('help.row.menu')}`);
   for (const button of base.querySelectorAll<HTMLElement>('.key[data-key]')) {
     const id = button.dataset['key'] as ToyKeyId;
     const what = model.keyWhat[id];

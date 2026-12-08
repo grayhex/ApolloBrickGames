@@ -16,7 +16,7 @@ import { Lifecycle, type AppHandle, type Carry } from './lifecycle';
 import { SettingsDialog } from './settingsUi';
 import { applyTaksunModel } from './taksunModel';
 import { applyTheme } from './theme';
-import { TOYS } from './toys';
+import { toyName, TOYS } from './toys';
 import { parseView, type View } from './view';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -170,10 +170,10 @@ export async function startExhibitApp(id: 'alibaba' | 'taksun', carry?: Carry): 
     info.dataset['toy'] = id;
     if (id === 'taksun') {
       info.replaceChildren(
-        h('h2', { class: 'visually-hidden', id: 'info-title' }, model.name),
+        h('h2', { class: 'visually-hidden', id: 'info-title' }, toyName(model, getLang())),
         deviceCard({
           toy: 'taksun',
-          logo: h('div', { class: 'about__sticker' }, h('img', { class: 'about__logo', src: `${import.meta.env.BASE_URL}brand/taksun-wordmark.svg`, width: '465', height: '125', alt: model.name })),
+          logo: h('div', { class: 'about__sticker' }, h('img', { class: 'about__logo', src: `${import.meta.env.BASE_URL}brand/taksun-wordmark.svg`, width: '465', height: '125', alt: toyName(model, getLang()) })),
           ...(box ? { box: { open: () => box.open(), label: t(PACKS.taksun.text.open), id: PACKS.taksun.id } } : {}),
         }),
         h(
@@ -196,7 +196,7 @@ export async function startExhibitApp(id: 'alibaba' | 'taksun', carry?: Carry): 
         h(
           'section',
           { class: 'side__sec' },
-          h('h2', { class: 'side__h', id: 'info-title' }, model.name),
+          h('h2', { class: 'side__h', id: 'info-title' }, toyName(model, getLang())),
           h('p', { class: 'alibaba-status' }, t('alibaba.unavailable')),
           h('p', { class: 'gtext' }, t(`${id}.description`)),
         ),

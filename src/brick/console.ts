@@ -62,6 +62,7 @@ export interface BrickConsoleOptions {
 /** Экран до партии у консоли в стиле `sea`: заставка (до первой нажатой кнопки) → меню. */
 type SeaStage = 'intro' | 'menu';
 
+export const BRICK_SEED_STRIDE = 0x9e3779b1;
 const wrap = (value: number, count: number): number => ((value % count) + count) % count;
 const clampSetting = (value: number | undefined, max = MENU_SETTING_MAX): number => Math.min(max, Math.max(0, Math.trunc(value ?? 0) || 0));
 
@@ -315,9 +316,13 @@ export class BrickConsole implements BrickGame {
     return this.current?.overFill ?? 0;
   }
 
-  /** В меню запускает выбранную игру; после конца игры — ту же игру заново; в игре ничего не делает. */
+  get runSeed(): number {
+    return (this.seed + Math.imul(this.starts, BRICK_SEED_STRIDE)) >>> 0;
+  }
+
+  /** Every new party gets a seed that can recreate it from its first tick. */
   start(): BrickEvent[] {
-    if (this.current) return this.current.start();
+    if (this.current && this.current.phase !== 'over') return this.current.start();
     if (this.menuStyle === 'sea') {
       if (this.stage === 'intro') {
         this.enterMenu();
@@ -330,10 +335,11 @@ export class BrickConsole implements BrickGame {
   private begin(): BrickEvent[] {
     const { def, id } = this.selected;
     if (!def) return [{ type: 'blocked' }];
+    const hiScore = this.current?.hiScore ?? this.hiOf(this.selected.entryId ?? id, this.selectedMode);
     this.starts++;
     this.current = def.create({
-      seed: (this.seed + Math.imul(this.starts, 0x9e3779b1)) >>> 0,
-      hiScore: this.hiOf(this.selected.entryId ?? id, this.selectedMode),
+      seed: this.runSeed,
+      hiScore,
       speed: this.menuSpeed + 1,
       level: this.menuLevel + 1,
       mode: this.selectedMode,

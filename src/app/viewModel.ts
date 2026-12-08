@@ -82,7 +82,7 @@ export function gamepadStatusText(status: GamepadStatus, needsSetup: boolean): s
 }
 
 export function keyboardStatusText(active: boolean): string {
-  return active ? 'активна' : 'не активна — кликните по игровой области.';
+  return active ? 'активна' : 'не активна';
 }
 
 /** Сколько осталось до конца таймера (секунды или единицы таймера игры — `unit`) либо «выкл.». `unitTicks` — тактов в единице. */

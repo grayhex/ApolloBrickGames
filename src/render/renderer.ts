@@ -1,3 +1,4 @@
+import { LcdDecay } from './lcdDecay';
 import { screenSize, type HudFixed, type LevelDef, type ScreenProfile } from '../content/schema';
 import type { GameState } from '../core/state';
 import type { AssetStore } from './assets';
@@ -7,6 +8,8 @@ import { lifeIconCount, shownLives } from './hudLives';
 import { drawText as drawBuiltinText, FONT_HEIGHT, textWidth } from './font';
 import { dropoutRects } from './glitch';
 import { computeLayout, type Layout } from './layout';
+
+type Segment = { asset: string; tick: number; x: number; y: number; flip: boolean };
 
 export interface Sprites {
   hero: string;
@@ -50,6 +53,8 @@ export class Renderer {
   private layout: Layout;
   private ghostEnabled: boolean;
   private blank = false;
+  private decayEnabled = false;
+  private readonly decay = new LcdDecay<string, Segment>();
 
   constructor(canvas: HTMLCanvasElement, screen: ScreenProfile, assets: AssetStore) {
     this.canvas = canvas;
@@ -66,6 +71,12 @@ export class Renderer {
   /** Слой неактивных сегментов (если он есть в профиле): включить или выключить. */
   setGhost(enabled: boolean): void {
     this.ghostEnabled = enabled && this.screen.ghost !== null;
+  }
+
+  setDecay(on: boolean): void {
+    if (on === this.decayEnabled) return;
+    this.decayEnabled = on;
+    this.decay.clear();
   }
 
   get hasGhostLayer(): boolean {
@@ -96,6 +107,7 @@ export class Renderer {
 
   /** Выключенный экран: только подложка, без сегментов (питание игрушки выключено). */
   clear(): void {
+    this.decay.clear();
     if (this.blank) return;
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
@@ -126,7 +138,7 @@ export class Renderer {
     for (const r of rects) ctx.fillRect(r.x, r.y, r.w, r.h);
   }
 
-  render(input: RenderInput): void {
+  render(input: RenderInput, dt = 0): void {
     this.blank = false;
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
@@ -143,7 +155,15 @@ export class Renderer {
     ctx.beginPath();
     ctx.rect(margin.left, margin.top, viewport.columns * cell.width, viewport.rows * cell.height);
     ctx.clip();
+    this.decay.advance(dt);
     this.drawWorld(ctx, input);
+    if (this.decayEnabled) {
+      this.decay.fading(({ asset, tick, x, y, flip }, opacity) => {
+        ctx.globalAlpha = opacity;
+        this.assets.draw(ctx, asset, tick, x, y, cell.width, cell.height, colors.ink, flip);
+      });
+      ctx.globalAlpha = 1;
+    }
     if (input.debug.grid || input.debug.collisions) this.drawDebug(ctx, input);
     ctx.restore();
 
@@ -172,6 +192,11 @@ export class Renderer {
       }
     }
 
+    const segment = (asset: string, x: number, y: number, flip = false): void => {
+      this.assets.draw(ctx, asset, tick, x, y, cell.width, cell.height, ink, flip);
+      if (!this.decayEnabled) return;
+      this.decay.light(`${asset}:${this.assets.frameIndex(asset, tick)}:${x}:${y}:${flip}`, { asset, tick, x, y, flip });
+    };
     const fx = input.effects ?? NO_EFFECTS;
     const hidden = fx.hiddenTiles;
     const tileHidden = (wx: number, wy: number): boolean =>
@@ -181,7 +206,7 @@ export class Renderer {
     if (fx.fill) {
       for (const c of fx.fill.cells) {
         const p = this.cellOrigin({ x: 0, y: 0 }, c.x, c.y);
-        this.assets.draw(ctx, fx.fill.asset, tick, p.x, p.y, cell.width, cell.height, ink);
+        segment(fx.fill.asset, p.x, p.y);
       }
     }
 
@@ -196,7 +221,7 @@ export class Renderer {
           if (!asset) continue;
           if (tileHidden(wx, wy)) continue;
           const p = this.cellOrigin({ x: 0, y: 0 }, cx, cy);
-          this.assets.draw(ctx, asset, tick, p.x, p.y, cell.width, cell.height, ink);
+          segment(asset, p.x, p.y);
         }
       }
     }
@@ -204,7 +229,7 @@ export class Renderer {
     // Дополнительные тайлы: копия перекладины над местом удара головой.
     for (const tile of fx.extra) {
       const p = this.cellOrigin(camera, tile.x, tile.y);
-      this.assets.draw(ctx, tile.asset, tick, p.x, p.y, cell.width, cell.height, ink);
+      segment(tile.asset, p.x, p.y);
     }
 
     level.objects.forEach((def, index) => {
@@ -214,7 +239,7 @@ export class Renderer {
       for (let dy = 0; dy < def.h; dy++) {
         for (let dx = 0; dx < def.w; dx++) {
           const p = this.cellOrigin(camera, object.x + dx, object.y + dy);
-          this.assets.draw(ctx, def.asset, tick, p.x, p.y, cell.width, cell.height, ink);
+          segment(def.asset, p.x, p.y);
         }
       }
     });
@@ -224,7 +249,7 @@ export class Renderer {
       for (const projectile of state.projectiles) {
         const p = this.cellOrigin(camera, projectile.x, projectile.y);
         const flip = projectile.dir === -1 && this.assets.mirrorsWhenLeft(projectileSprite);
-        this.assets.draw(ctx, projectileSprite, tick, p.x, p.y, cell.width, cell.height, ink, flip);
+        segment(projectileSprite, p.x, p.y, flip);
       }
     }
 
@@ -235,7 +260,7 @@ export class Renderer {
       const p = this.cellOrigin(camera, at.x, at.y);
       // Зеркало для взгляда влево — только если ресурс это допускает (в каталоге по умолчанию — нет).
       const flip = state.hero.facing === -1 && this.assets.mirrorsWhenLeft(sprites.hero);
-      this.assets.draw(ctx, sprites.hero, tick, p.x, p.y, cell.width, cell.height, ink, flip);
+      segment(sprites.hero, p.x, p.y, flip);
     }
   }
 

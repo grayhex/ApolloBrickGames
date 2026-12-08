@@ -1,3 +1,4 @@
+import { REPLAY_BYTES } from '../leaderboards/replay';
 import { categoryFor, selection, validateCategory, nickname, validScore } from '../leaderboards/category';
 import { authorized, HttpError, json, readJson, failure } from './http';
 interface Namespace {
@@ -92,7 +93,7 @@ function edgeCache(): EdgeCache | undefined {
   return (globalThis as unknown as { caches?: { default?: EdgeCache } }).caches?.default;
 }
 function cacheKey(url: URL, category: string, env: LeaderboardEnv): Request {
-  return new Request(`${url.origin}/api/leaderboards/top?category=${encodeURIComponent(category)}&scope=${encodeURIComponent(scope(url, env))}`);
+  return new Request(`${url.origin}/api/leaderboards/top?category=${encodeURIComponent(category)}&verified=1&scope=${encodeURIComponent(scope(url, env))}`);
 }
 async function invalidate(url: URL, category: string, env: LeaderboardEnv): Promise<void> {
   try {
@@ -142,6 +143,10 @@ export async function leaderboardRoute(request: Request, env: LeaderboardEnv): P
   const url = new URL(request.url),
     path = url.pathname;
   try {
+    if (path === '/api/leaderboards/replay') {
+      if (request.method !== 'GET') throw new HttpError(405, 'Method not allowed');
+      return store(env, url, validateCategory(url.searchParams.get('category')), 'replay', { id: url.searchParams.get('id') });
+    }
     if (path === '/api/leaderboards/top') {
       if (request.method !== 'GET') throw new HttpError(405, 'Method not allowed');
       const category = validateCategory(url.searchParams.get('category')),
@@ -201,7 +206,7 @@ export async function leaderboardRoute(request: Request, env: LeaderboardEnv): P
     }
     const guest = await readGuest(request, env);
     if (!guest) throw new HttpError(401, 'Guest session required');
-    const body = await readJson(request);
+    const body = await readJson(request, path.endsWith('/finish') ? REPLAY_BYTES : 8192);
     await limit(request, env, url, guest);
     if (path === '/api/leaderboards/runs') {
       const s = selection(body),
@@ -210,7 +215,7 @@ export async function leaderboardRoute(request: Request, env: LeaderboardEnv): P
     }
     const category = validateCategory(body['category']);
     if (path === '/api/leaderboards/finish')
-      return store(env, url, category, 'finish', { guest, runId: body['runId'], score: validScore(body['score']) });
+      return store(env, url, category, 'finish', { guest, runId: body['runId'], score: validScore(body['score']), replay: body['replay'] });
     if (path === '/api/leaderboards/publish') {
       const name = nickname(body['nickname']),
         runId = body['runId'];

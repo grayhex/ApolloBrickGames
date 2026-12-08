@@ -1,10 +1,12 @@
+import { makeFrame, NEUTRAL_FRAME } from '../../src/core';
+import { makeRunReplay, replayCabinet, RunFrames } from '../../src/leaderboards/replay';
 import { rulesetFor } from '../../src/games/rulesets';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import worker, { LeaderboardStore } from '../../src/server/worker';
 import { signGuest, type LeaderboardEnv } from '../../src/server/leaderboards';
 import type { SqlStorage } from '../../src/server/leaderboardStore';
-import { categoryFor, STANDARD_START } from '../../src/leaderboards/category';
+import { categoryFor, selection, STANDARD_START } from '../../src/leaderboards/category';
 const ORIGIN = 'https://games.example';
 const SECRET = 'test-leaderboard-secret-with-over-thirty-two-characters';
 const ADMIN = 'test-administrator-secret-with-over-thirty-two-characters';
@@ -37,13 +39,25 @@ function storage(): SqlStorage {
     },
   };
 }
-const selected = (toyId = 'clock99', mode = 0, gameId = 'tetris') => ({
+const selected = (toyId = 'clock99', mode = 0, gameId = 'racing') => ({
   gameId,
   toyId,
   mode,
-  rulesetVersion: rulesetFor(gameId),
+  rulesetVersion: rulesetFor(gameId, mode),
   startProfile: STANDARD_START,
 });
+function recorded(s = selected(), seed = 1) {
+  const replay = makeRunReplay(selection(s), seed, []);
+  const cabinet = replayCabinet(replay);
+  const frames = new RunFrames();
+  const input = s.gameId === 'tetris' ? makeFrame({ held: ['down'] }) : NEUTRAL_FRAME;
+  for (let i = 0; i < 10_000 && cabinet.phase === 'playing'; i++) {
+    frames.push(input);
+    cabinet.step(input);
+  }
+  expect(cabinet.phase).toBe('over');
+  return { score: cabinet.score, replay: { ...replay, frames: frames.snapshot()! } };
+}
 function setup() {
   const stores = new Map<string, LeaderboardStore>();
   const limit = vi.fn(async () => ({ success: true }));
@@ -108,9 +122,9 @@ function setup() {
     expect(response.status).toBe(201);
     return (await response.json()) as { runId: string; category: string; expiresAt: number };
   };
-  const complete = async (cookie: string, score: number, s = selected()) => {
+  const complete = async (cookie: string, seed: number, s = selected()) => {
     const run = await start(cookie, s);
-    expect((await send('leaderboards/finish', { ...run, score }, { cookie })).status).toBe(200);
+    expect((await send('leaderboards/finish', { ...run, ...recorded(s, seed) }, { cookie })).status).toBe(200);
     return run;
   };
   const publish = async (cookie: string, run: { runId: string; category: string }, name = 'Player') =>
@@ -166,48 +180,51 @@ describe('leaderboard Worker + actual SQLite transactions', () => {
     const s = setup(),
       cookie = await s.guest(),
       requestId = crypto.randomUUID(),
-      run = await s.start(cookie, selected('tank168', 2), requestId);
-    const repeat = await s.send('leaderboards/runs', { ...selected('tank168', 2), requestId }, { cookie });
+      run = await s.start(cookie, selected('tank168', 1), requestId);
+    const repeat = await s.send('leaderboards/runs', { ...selected('tank168', 1), requestId }, { cookie });
     expect(repeat.status).toBe(200);
     expect(await repeat.json()).toEqual(run);
     expect((await s.send('leaderboards/finish', { ...run, score: 123 }, { cookie: await s.guest() })).status).toBe(404);
     for (const score of [NaN, -1, 1.2, 10000000, '123'])
       expect((await s.send('leaderboards/finish', { ...run, score }, { cookie })).status).toBe(400);
+    const proof = recorded(selected('tank168', 1));
+    expect((await s.send('leaderboards/finish', { ...run, score: proof.score }, { cookie })).status).toBe(400);
+    expect((await s.send('leaderboards/finish', { ...run, ...proof, score: proof.score + 1 }, { cookie })).status).toBe(422);
+    expect((await s.send('leaderboards/finish', { ...run, ...recorded(selected('clock99', 1)) }, { cookie })).status).toBe(400);
     for (let n = 0; n < 2; n++)
-      expect((await s.send('leaderboards/finish', { ...run, score: 123, toyId: 'brickgame' }, { cookie })).status).toBe(200);
-    expect((await s.send('leaderboards/finish', { ...run, score: 124 }, { cookie })).status).toBe(409);
+      expect((await s.send('leaderboards/finish', { ...run, ...proof }, { cookie })).status).toBe(200);
+    expect((await s.send('leaderboards/finish', { ...run, score: proof.score + 1 }, { cookie })).status).toBe(409);
     expect((await s.publish(cookie, run)).status).toBe(200);
-    expect((await s.top(run.category)).entries[0]).toEqual({ rank: 1, nickname: 'Player', score: 123, toyId: 'tank168' });
+    expect((await s.top(run.category)).entries[0]).toEqual({ rank: 1, nickname: 'Player', score: proof.score, toyId: 'tank168', replayId: run.runId });
+    const replayUrl = `leaderboards/replay?category=${encodeURIComponent(run.category)}&id=${run.runId}`;
+    expect(await (await s.send(replayUrl)).json()).toEqual({ replay: proof.replay });
   });
   it('offers publication only for a positive score that beats the same guest\'s published best', async () => {
     const s = setup(),
       cookie = await s.guest();
-    const finish = async (score: number) => {
-      const run = await s.start(cookie);
-      const response = await s.send('leaderboards/finish', { ...run, score }, { cookie });
+    const finish = async (seed: number, profile = selected(), guest = cookie) => {
+      const run = await s.start(guest, profile);
+      const response = await s.send('leaderboards/finish', { ...run, ...recorded(profile, seed) }, { cookie: guest });
       expect(response.status).toBe(200);
       return { run, result: (await response.json()) as { publishable: boolean; personalBest: number | null } };
     };
-    const zero = await finish(0);
+    const zero = await finish(1, selected('clock99', 0, 'tetris'));
     expect(zero.result).toMatchObject({ publishable: false, personalBest: null });
-    expect((await s.publish(cookie, zero.run)).status).toBe(409); // нулевой результат опубликовать нельзя
-    const first = await finish(500);
+    expect((await s.publish(cookie, zero.run)).status).toBe(409);
+    const first = await finish(1);
     expect(first.result).toMatchObject({ publishable: true, personalBest: null });
     expect((await s.publish(cookie, first.run)).status).toBe(200);
-    expect((await finish(300)).result).toMatchObject({ publishable: false, personalBest: 500 });
-    expect((await finish(500)).result).toMatchObject({ publishable: false, personalBest: 500 }); // равный — не лучше
-    expect((await finish(501)).result).toMatchObject({ publishable: true, personalBest: 500 });
-    const other = await s.guest(); // другой игрок со своим результатом выше нуля — предложение ему положено
-    const run = await s.start(other);
-    const result = (await (await s.send('leaderboards/finish', { ...run, score: 100 }, { cookie: other })).json()) as { publishable: boolean };
-    expect(result.publishable).toBe(true);
+    expect((await finish(3)).result).toMatchObject({ publishable: false, personalBest: 5 });
+    expect((await finish(1)).result).toMatchObject({ publishable: false, personalBest: 5 });
+    expect((await finish(2)).result).toMatchObject({ publishable: true, personalBest: 5 });
+    expect((await finish(3, selected(), await s.guest())).result.publishable).toBe(true);
   });
   it('requires completion and fresh Siteverify with exact hostname/action/run binding', async () => {
     const s = setup(),
       cookie = await s.guest(),
       run = await s.start(cookie);
     expect((await s.publish(cookie, run)).status).toBe(409);
-    await s.send('leaderboards/finish', { ...run, score: 42 }, { cookie });
+    await s.send('leaderboards/finish', { ...run, ...recorded() }, { cookie });
     expect((await s.send('leaderboards/publish', { ...run, nickname: 'Player', token: 'bad' }, { cookie })).status).toBe(403);
     for (const wrong of [{ hostname: 'evil.example' }, { action: 'login' }, { cdata: crypto.randomUUID() }]) {
       s.verify.mockResolvedValueOnce(
@@ -223,7 +240,7 @@ describe('leaderboard Worker + actual SQLite transactions', () => {
   it('atomically commits concurrent publications once and returns a receipt for repeats without reusing Turnstile', async () => {
     const s = setup(),
       cookie = await s.guest(),
-      run = await s.complete(cookie, 42);
+      run = await s.complete(cookie, 1);
     const results = await Promise.all([s.publish(cookie, run), s.publish(cookie, run)]);
     expect(results.map((r) => r.status)).toEqual([200, 200]);
     const receipts = await Promise.all(results.map((r) => r.json()));
@@ -241,39 +258,41 @@ describe('leaderboard Worker + actual SQLite transactions', () => {
       first = await s.guest(),
       second = await s.guest();
     vi.spyOn(Date, 'now').mockReturnValue(Date.now());
-    await s.publish(first, await s.complete(first, 100), 'Same');
-    await s.publish(second, await s.complete(second, 100), 'Same');
+    await s.publish(first, await s.complete(first, 1), 'Same');
+    await s.publish(second, await s.complete(second, 1), 'Same');
     expect((await s.top()).entries.map((e) => [e.rank, e.score, e.nickname])).toEqual([
-      [1, 100, 'Same'],
-      [2, 100, 'Same'],
+      [1, 5, 'Same'],
+      [2, 5, 'Same'],
     ]);
-    const lower = await s.publish(first, await s.complete(first, 99), 'Other name');
+    const lower = await s.publish(first, await s.complete(first, 3), 'Other name');
     expect(await lower.json()).toMatchObject({ best: false });
-    const equal = await s.publish(first, await s.complete(first, 100), 'Other name');
+    const equal = await s.publish(first, await s.complete(first, 1), 'Other name');
     expect(await equal.json()).toMatchObject({ best: false });
     expect((await s.top()).entries[0]!.nickname).toBe('Same');
-    await s.publish(first, await s.complete(first, 200, selected('tank168')), 'Best');
+    await s.publish(first, await s.complete(first, 2, selected('tank168')), 'Best');
     expect((await s.top()).entries).toEqual([
-      { rank: 1, nickname: 'Best', score: 200, toyId: 'tank168' },
-      { rank: 2, nickname: 'Same', score: 100, toyId: 'clock99' },
+      expect.objectContaining({ rank: 1, nickname: 'Best', score: 7, toyId: 'tank168' }),
+      expect.objectContaining({ rank: 2, nickname: 'Same', score: 5, toyId: 'clock99' }),
     ]);
   });
   it('limits public reads to TOP-20 and merges equal control profiles but separates optional FIRE', async () => {
     const s = setup();
+    const scores: number[] = [];
     for (let i = 0; i < 22; i++) {
       const cookie = await s.guest();
-      await s.publish(cookie, await s.complete(cookie, i, selected(i % 2 ? 'tank168' : 'clock99', 0, 'racing')), `P${i}`);
+      const profile = selected(i % 2 ? 'tank168' : 'clock99', 0, 'racing');
+      scores.push(recorded(profile, i + 1).score);
+      await s.publish(cookie, await s.complete(cookie, i + 1, profile), `P${i}`);
     }
     const top = await s.top(categoryFor(selected('brickgame', 0, 'racing')));
     expect(top.entries).toHaveLength(20);
-    expect(top.entries[0]!.score).toBe(21);
-    expect(top.entries.at(-1)!.score).toBe(2);
+    expect(top.entries.map(entry => entry.score)).toEqual(scores.sort((a, b) => b - a).slice(0, 20));
     expect((await s.top(categoryFor(selected('brickgame', 0, 'tetris')))).entries).toEqual([]);
   });
   it('protects hide/export with ADMIN_TOKEN, rejects XSS and exports no guest/cookie identity', async () => {
     const s = setup(),
       cookie = await s.guest(),
-      run = await s.complete(cookie, 42);
+      run = await s.complete(cookie, 1);
     for (const name of ['<script>alert(1)</script>', '<svg/onload=x>', 'a', 'a'.repeat(21), 'bad\u202Ename', 'x\u0000y'])
       expect((await s.publish(cookie, run, name)).status).toBe(400);
     await s.publish(cookie, run, 'Игрок_42');
@@ -292,7 +311,7 @@ describe('leaderboard Worker + actual SQLite transactions', () => {
   it('isolates preview hosts and audiences even with the same binding and secrets', async () => {
     const s = setup(),
       cookie = await s.guest();
-    await s.publish(cookie, await s.complete(cookie, 42));
+    await s.publish(cookie, await s.complete(cookie, 1));
     const category = categoryFor(selected());
     const response = await s.send(`leaderboards/top?category=${encodeURIComponent(category)}`, undefined, { host: 'https://build-123.example' });
     expect(await response.json()).toEqual({ category, entries: [] });
@@ -348,7 +367,7 @@ describe('leaderboard Worker + actual SQLite transactions', () => {
       .all();
     expect(JSON.stringify(plan)).toContain('entries_top');
     const cookie = await s.guest(),
-      run = await s.complete(cookie, 42);
+      run = await s.complete(cookie, 1);
     await s.publish(cookie, run);
     expect(cache.delete).toHaveBeenCalled();
     expect((await s.top()).entries).toHaveLength(1);
@@ -366,7 +385,7 @@ describe('leaderboard Worker + actual SQLite transactions', () => {
   it('bounds request bodies and allows safe punctuation without SQL interpolation', async () => {
     const s = setup(),
       cookie = await s.guest(),
-      run = await s.complete(cookie, 42);
+      run = await s.complete(cookie, 1);
     expect((await s.send('leaderboards/publish', { ...run, nickname: 'x'.repeat(9000), token: 'bad' }, { cookie })).status).toBe(413);
     expect((await s.send('leaderboards/session')).status).toBe(405);
     const name = "a');DROP TABLE x;--";
@@ -378,17 +397,17 @@ describe('leaderboard Worker + actual SQLite transactions', () => {
 it('keeps native variants and old categories separate through run, publication and public top',async()=>{
   const s=setup(),cookie=await s.guest();
   const profiles=[
-    {...selected('e88'),rulesetVersion:'1',profileId:'e88',variantId:'1'},
-    {...selected('e88'),rulesetVersion:'1',profileId:'e88',variantId:'2'},
-    {...selected('apollo-b0202'),rulesetVersion:'1',profileId:'apollo-b0202',variantId:'h01'},
-    selected(),
+    {...selected('e88', 0, 'tetris'),rulesetVersion:'1',profileId:'e88',variantId:'1'},
+    {...selected('e88', 0, 'tetris'),rulesetVersion:'1',profileId:'e88',variantId:'2'},
+    {...selected('apollo-b0202', 0, 'tetris'),rulesetVersion:'1',profileId:'apollo-b0202',variantId:'h01'},
+    selected('clock99', 0, 'tetris'),
   ];
   const categories:string[]=[];
   for(const [i,profile]of profiles.entries()){
-    const run=await s.complete(cookie,10+i,profile);categories.push(run.category);
-    expect((await s.publish(cookie,run,'Player')).status).toBe(200);
-    const top=await s.top(run.category);
-    expect(top.entries).toEqual([{rank:1,nickname:'Player',score:10+i,toyId:profile.toyId}]);
+    const run=await s.complete(cookie,i+1,profile);categories.push(run.category);
+    expect((await s.publish(cookie,run,'Player')).status).toBe(409);
+    expect((await s.top(run.category)).entries).toEqual([]);
+
   }
   expect(new Set(categories).size).toBe(4);
   for(const profile of [

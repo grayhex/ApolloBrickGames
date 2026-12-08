@@ -14,7 +14,14 @@ export class FMConsole extends MiniConsole {
   private readonly fmSeed:number;
   private readonly record:(n:number)=>number;
   constructor(options:MiniConsoleOptions={}) {
-    super(options);this.fmSeed=options.seed??1;this.record=options.hiScore??(()=>0);this.demo=this.create();this.demo.start();
+    super(options);
+    this.fmSeed = options.seed ?? 1;
+    this.record = options.hiScore ?? (() => 0);
+    this.variant = options.game === 1 ? 1 : 0;
+    this.selectedSpeed = Math.max(0, Math.min(9, Math.trunc(options.speed ?? 0)));
+    this.selectedLevel = Math.max(0, Math.min(12, Math.trunc(options.level ?? 0)));
+    this.demo = this.create();
+    this.demo.start();
   }
   private create():BrickGame {return (this.variant?pentixDef:tetrisDef).create({seed:this.fmSeed,speed:this.selectedSpeed+1,level:this.selectedLevel+1,levelLimit:13,hiScore:this.record(this.variant),mode:0});}
   private resetDemo():void {this.demo=this.create();this.demo.start();this.clock=0;}
@@ -56,7 +63,12 @@ export class FMConsole extends MiniConsole {
     if(variant===this.variant)return;
     this.variant=variant;this.resetDemo();
   }
-  override start():BrickEvent[]{if(this.live)return this.live.start();this.live=this.create();return this.live.start();}
+  override get runSeed(): number { return this.fmSeed >>> 0; }
+  override start():BrickEvent[]{
+    if(this.live && this.live.phase !== 'over') return this.live.start();
+    this.live=this.create();
+    return this.live.start();
+  }
   override startButton():BrickEvent[]{return this.pause();}
   override pause():BrickEvent[]{return this.live?.pause()??[];}
   override resume():BrickEvent[]{return this.live?.resume()??[];}

@@ -1,9 +1,10 @@
 import { preloadRoom, startApp } from './app';
 import type { AppHandle, Carry } from './lifecycle';
 import { startTetrisApp } from './tetrisApp';
+import { getLang, onLangChange } from './i18n';
 import { alignDock } from './dockAlign';
 import { mountToySwitch } from './toySwitch';
-import { DEFAULT_TOY, engineOf, parseToy, TOYS, toyHref, type ToyId } from './toys';
+import { DEFAULT_TOY, engineOf, parseToy, TOYS, toyHref, toyName, type ToyId } from './toys';
 
 function byId(id: string): HTMLElement {
   const element = document.getElementById(id);
@@ -55,13 +56,20 @@ export async function startHost(initial: ToyId): Promise<void> {
       delete element.dataset['deco'];
     }
     delete document.body.dataset['toy'];
-    document.title = TOYS.mario.name;
   };
 
   /** Заголовок страницы — название открытой игрушки (а не всегда «Crocodile Mario»): так его читают скринридеры и индексаторы. */
   const heading = document.querySelector('h1');
+  let shownToy = initial;
+  const relabel = (): void => {
+    const name = toyName(TOYS[shownToy], getLang());
+    if (heading) heading.textContent = name;
+    document.title = shownToy === 'mario' ? name : `${name} — Brick Game Online`;
+  };
+  onLangChange(relabel);
   const mount = (id: ToyId, carry?: Carry): Promise<AppHandle> => {
-    if (heading) heading.textContent = TOYS[id].name;
+    shownToy = id;
+    relabel();
     if (id === 'fm38' || id === 'prince118' || id === 'minibrick') return import('./miniBrickApp').then(({ startMiniBrickApp }) => startMiniBrickApp(carry, id));
     if (id === 'alibaba' || id === 'taksun') return import('./exhibitApp').then(({startExhibitApp}) => startExhibitApp(id, carry));
     return engineOf(TOYS[id]) === 'tetris' ? startTetrisApp(id, carry) : startApp('room', carry);
@@ -104,6 +112,7 @@ export async function startHost(initial: ToyId): Promise<void> {
       await prepare(next);
       const carry = current.handle.carry();
       if (carry.shell !== shown) preferred = carry.shell; // цвет сменил игрок на самой странице
+      current.handle.savePower?.();
       current.handle.dispose();
       restoreShell();
       if (push) window.history.pushState({ toy: next }, '', toyHref(next, window.location.search));
@@ -127,7 +136,7 @@ export async function startHost(initial: ToyId): Promise<void> {
   }
 
   // «Назад» и «вперёд» браузера возвращают к прежней игрушке — тоже на месте.
-  window.addEventListener('popstate', () => void switchTo(parseToy(window.location.search), false));
+  window.addEventListener('popstate', () => void switchTo(parseToy(window.location.search, window.location.pathname), false));
 
   // Картинка сайта — ссылка на универсальный Brick Game: обычный щелчок переключает на месте, как карточка в каталоге; щелчок с Ctrl/Cmd/средней кнопкой открывает адрес как обычную ссылку.
   const home = document.getElementById('site-brand') as HTMLAnchorElement | null;

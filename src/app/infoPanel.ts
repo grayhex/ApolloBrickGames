@@ -13,7 +13,7 @@ import { deviceCard } from './deviceCard';
 import { compactGuide } from './guidePanel';
 import { getLang, onLangChange, t, type MsgKey } from './i18n';
 import type { InputHub } from './hub';
-import { engineOf, gameKey, TOYS, type ToyId, type ToyModel } from './toys';
+import { toyName, engineOf, gameKey, TOYS, type ToyId, type ToyModel } from './toys';
 
 /**
  * Спрайты LCD-ячеек — те самые, что рисует игра (public/graphics/lcd): на упаковке в разделе «Figure introduction»
@@ -184,7 +184,7 @@ export class InfoPanel {
     const sticker = h('div', {class:'about__sticker'}, h('img', {
       class: `about__logo${this.toy === 'seabattle' ? ' sticker--seabattle' : ''}${model.nativeDevice ? ` about__logo--${model.nativeDevice}` : ''}`,
       src: `${import.meta.env.BASE_URL}brand/${model.nativeDevice ? `${model.nativeDevice}-wordmark.svg` : this.toy === 'brickgame' ? 'brick-game-wordmark.svg' : this.toy === 'mario' ? 'crocodile-mario-logo.png' : `sticker-${this.toy}.webp`}`,
-      width:'1000', height:'443', alt:model.name,
+      width:'1000', height:'443', alt:toyName(model, getLang()),
     }), ...(model.nativeDevice ? [h('p',{class:'about__model'}, ({e88:'E‑88 · 8 in 1','apollo-b0202':'B0202 · 126 in 1',e23:'E‑23 · 96 in 1','apollo-b0302':'B0302 · 18 in 1'} as const)[model.nativeDevice])] : []));
     // Верх панели — карточка устройства: логотип остаётся, 3D-коробка открывается ссылкой, схемы клавиш в панели нет (привязки — в настройках управления).
     const lang = getLang();

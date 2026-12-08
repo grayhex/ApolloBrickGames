@@ -1,3 +1,4 @@
+import { LcdDecay } from './lcdDecay';
 import mapping from '../devices/lcd-mapping.json';
 import measured from '../../scripts/research/device-lcd.json';
 import type { NativeDeviceId } from '../devices/catalog';
@@ -16,6 +17,8 @@ export class NativeScreen {
   private ghost=false;
   /** Сегменты; обводка стакана (`#frame`) лежит вне этой группы и видна всегда, даже при выключенной игрушке. */
   private readonly display:SVGElement|null;
+  private decayEnabled = false;
+  private readonly decay = new LcdDecay<string, SVGElement>();
   private readonly segments:Map<string,SVGElement>;
   private readonly device:NativeDeviceId;
   private previous=new Set<string>();
@@ -41,7 +44,13 @@ export class NativeScreen {
     if(this.ghost===value)return;this.ghost=value;
     for(const [id,e]of this.segments)e.style.opacity=this.previous.has(id)?'1':value?'.09':'0';
   }
-  clear():void {if(this.display)this.display.style.visibility='hidden';this.previous.clear();}
+  setDecay(value: boolean): void {
+    if (value === this.decayEnabled) return;
+    this.decayEnabled = value;
+    this.decay.clear();
+    for (const [id, element] of this.segments) element.style.opacity = this.previous.has(id) ? '1' : this.ghost ? '.09' : '0';
+  }
+  clear():void {if(this.display)this.display.style.visibility='hidden';this.previous.clear();this.decay.clear();}
   private b0302Segments(scene:TetrisScene):Set<string> {
     const active=new Set<string>(), matrix=measured.Apollo18in1B0302;
     const blink=Math.floor(scene.tick/15)%2===0;
@@ -64,7 +73,8 @@ export class NativeScreen {
     if(scene.phase==='paused')active.add('32_1');
     return active;
   }
-  render(scene:TetrisScene):void {
+  render(scene:TetrisScene, dt = 0):void {
+    this.decay.advance(dt);
     if(this.display)this.display.style.visibility='visible';
     const map=this.device === 'e23' ? mapping.e88 : this.device === 'apollo-b0302'
       ? {matrix:measured.Apollo18in1B0302,segments:{}} : mapping[this.device],active=new Set<string>();
@@ -91,8 +101,13 @@ export class NativeScreen {
       if(scene.phase==='over')segment('177_1');
     }
     for(const [id,e]of this.segments) {
-      const lit=active.has(id);if(lit!==this.previous.has(id)||!this.previous.size)e.style.opacity=lit?'1':this.ghost?'.09':'0';
+      const lit = active.has(id);
+      if (this.decayEnabled && lit) this.decay.light(id, e);
+      if (this.decayEnabled || lit !== this.previous.has(id) || !this.previous.size) e.style.opacity = lit ? '1' : this.ghost ? '.09' : '0';
     }
+    if (this.decayEnabled) this.decay.fading((element, opacity) => {
+      element.style.opacity = String(this.ghost ? Math.max(0.09, opacity) : opacity);
+    });
     this.previous=active;
   }
 }

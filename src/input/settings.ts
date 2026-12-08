@@ -1,3 +1,4 @@
+import type { SoundProfile } from '../audio/piezo';
 import {
   DEFAULT_KEYBOARD_BINDINGS,
   DEFAULT_STANDARD_GAMEPAD_BINDINGS,
@@ -45,6 +46,10 @@ export interface Settings {
   display: {
     /** Слой неактивных сегментов: true/false — выбор пользователя, null — как задано профилем экрана. */
     ghost: boolean | null;
+    /** null выбирает виброотклик по наличию сенсорного экрана. */
+    haptics: boolean | null;
+    lcdDecay: boolean;
+    soundProfile: SoundProfile;
     /** Звук включён. */
     sound: boolean;
     /** Громкость 0…1 (ползунок «Звук» на странице): эффекты, а под «Оригинал» ещё и музыка; кнопка «Звук» заглушает независимо от неё. */
@@ -72,7 +77,7 @@ export function defaultSettings(): Settings {
     version: SETTINGS_VERSION,
     keyboard: cloneBindings(DEFAULT_KEYBOARD_BINDINGS),
     gamepad: { byId: {}, stickThreshold: DEFAULT_STICK_THRESHOLD, preferredId: null },
-    display: { ghost: null, sound: true, volume: DEFAULT_VOLUME, musicVolume: DEFAULT_VOLUME, music: 'original', theme: 'dark', lang: getDefaultLang(), langSet: false },
+    display: { ghost: null, haptics: null, lcdDecay: false, soundProfile: 'clean', sound: true, volume: DEFAULT_VOLUME, musicVolume: DEFAULT_VOLUME, music: 'original', theme: 'dark', lang: getDefaultLang(), langSet: false },
   };
 }
 
@@ -127,6 +132,9 @@ export function sanitizeSettings(raw: unknown): Settings {
     },
     display: {
       ghost: typeof display['ghost'] === 'boolean' ? display['ghost'] : null,
+      haptics: typeof display['haptics'] === 'boolean' ? display['haptics'] : null,
+      lcdDecay: display['lcdDecay'] === true,
+      soundProfile: display['soundProfile'] === 'piezo' ? 'piezo' : 'clean',
       sound: typeof display['sound'] === 'boolean' ? display['sound'] : true,
       volume,
       musicVolume: level(display['musicVolume'], volume), // старые сохранения без музыки: связана со «Звуком»

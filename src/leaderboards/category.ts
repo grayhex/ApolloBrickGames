@@ -1,3 +1,4 @@
+import { isMiniToy, miniProfile } from './miniProfile';
 import { nativeVariant, isNativeDevice } from '../devices/catalog';
 import { BRICK_GAMES } from '../brick/games';
 import { TOYS, type ToyId } from '../app/toys';
@@ -31,6 +32,7 @@ export interface RunSelection {
 }
 export interface TopEntry {
   rank: number;
+  replayId?: string;
   nickname: string;
   score: number;
   toyId: ToyId;
@@ -50,8 +52,15 @@ export function selection(value: unknown): RunSelection {
   const gameId = v['gameId'];
   if (typeof v['toyId'] !== 'string' || !Object.hasOwn(TOYS, v['toyId'])) throw new Error('Invalid toy');
   const toyId = v['toyId'] as ToyId;
-  if (toyId === 'alibaba' || toyId === 'minibrick' || toyId === 'taksun') throw new Error('Exhibition model');
+  if (toyId === 'alibaba' || toyId === 'taksun') throw new Error('Exhibition model');
   const mode = v['mode'];
+  if (isMiniToy(toyId)) {
+    const variant = v['variantId'];
+    const profile = typeof variant === 'string' ? miniProfile(toyId, variant) : null;
+    if (!profile || v['profileId'] !== toyId || profile.gameId !== gameId || profile.modeNumber !== mode ||
+        v['rulesetVersion'] !== profile.rulesetVersion || v['startProfile'] !== STANDARD_START) throw new Error('Invalid device profile');
+    return { gameId, mode: profile.modeNumber, toyId, profileId: toyId, variantId: String(variant), rulesetVersion: profile.rulesetVersion, startProfile: STANDARD_START };
+  }
   if (isNativeDevice(toyId)) {
     const entry = typeof v['profileId'] === 'string' && typeof v['variantId'] === 'string' ? nativeVariant(v['profileId'], v['variantId']) : undefined;
     if (!entry?.available || entry.profileId !== toyId || entry.gameId !== gameId || mode !== 0 || v['rulesetVersion'] !== entry.rulesetVersion || v['startProfile'] !== STANDARD_START) throw new Error('Invalid native profile');
@@ -86,8 +95,8 @@ export function validateCategory(value: unknown): string {
   const parts = value.split(':');
   if (parts.length === 7) {
     const [gameId,mode,rules,startProfile,,profileId,variantId] = parts;
-    const entry = nativeVariant(profileId!,variantId!);
-    if (!entry || categoryFor({gameId,mode:Number(mode),rulesetVersion:rules?.slice(1),startProfile,toyId:profileId,profileId,variantId}) !== value) throw new Error('Unknown native category');
+    const known = isMiniToy(profileId!) ? miniProfile(profileId!, variantId!) : nativeVariant(profileId!, variantId!);
+    if (!known || categoryFor({gameId,mode:Number(mode),rulesetVersion:rules?.slice(1),startProfile,toyId:profileId,profileId,variantId}) !== value) throw new Error('Unknown native category');
     return value;
   }
   if (parts.length !== 5) throw new Error('Invalid category');
