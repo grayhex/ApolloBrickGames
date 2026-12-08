@@ -1,3 +1,4 @@
+import { LcdDecay } from './lcdDecay';
 import { cellsOf, FIELD_COLUMNS, FIELD_ROWS, type PieceKind } from '../tetris';
 import { seaCupPath } from './seaCup';
 
@@ -122,6 +123,16 @@ export class TetrisScreen {
     this.ctx = ctx;
   }
 
+  private decayEnabled = false;
+  private readonly decay = new LcdDecay<number, number>();
+
+  setDecay(on: boolean): void {
+    if (on === this.decayEnabled) return;
+    this.decayEnabled = on;
+    this.decay.clear();
+    this.signature = '';
+  }
+
   /** Есть ли слой неактивных сегментов (у этого экрана — всегда). */
   get hasGhostLayer(): boolean {
     return true;
@@ -149,6 +160,11 @@ export class TetrisScreen {
 
   clear(): void {
     this.signature = '';
+    this.decay.clear();
+    this.clearSurface();
+  }
+
+  private clearSurface(): void {
     if (this.blank) return;
     this.blank = true;
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -182,7 +198,7 @@ export class TetrisScreen {
     ctx.restore();
   }
 
-  render(scene: TetrisScene): void {
+  render(scene: TetrisScene, dt = 0): void {
     // Compare visible state, not simulation ticks: an unmoved piece needs no repaint.
     const blink = scene.clearTimer > 0 && Math.floor(scene.clearTimer / 4) % 2 === 1;
     const hi = scene.phase === 'over' && scene.overFill >= FIELD_ROWS ? Math.floor(scene.tick / 90) % 2 : 0;
@@ -191,13 +207,14 @@ export class TetrisScreen {
     const pose = this.options.panel === 'classic' ? (scene.mood ?? 'idle') : '';
     const signature = `${pose}|${blink}|${scene.clearRows.join(',')}|${scene.overFill}|${scene.next}|${scene.score}|${scene.hiScore}|${scene.speed}|${scene.level}|${scene.sound}|${scene.phase}|${scene.allOn}|${hi}|${blinkOn}|${hasPreview}|${scene.preview?.join('') ?? ''}|${scene.panelOff === true}|${scene.navalPanel === true}|${scene.nextLabelOff === true}`;
     if (
-      signature === this.signature &&
+      !this.decayEnabled && signature === this.signature &&
       scene.cells.length === this.previousCells.length &&
       scene.cells.every((cell, i) => cell === this.previousCells[i])
     )
       return;
     const ctx = this.ctx;
-    this.clear();
+    this.clearSurface();
+    this.decay.advance(dt);
     ctx.setTransform(this.scale, 0, 0, this.scale, this.offsetX, this.offsetY);
     ctx.fillStyle = this.options.ink;
     ctx.strokeStyle = this.options.ink;
@@ -222,16 +239,23 @@ export class TetrisScreen {
         if (blinkHidden && value === scene.blinkValue) lit = false;
         if (clearing && blinkOff) lit = false;
         if (scene.overFill > 0 && y >= FIELD_ROWS - scene.overFill) lit = true;
+        const index = y * FIELD_COLUMNS + x;
+        if (lit && this.decayEnabled) this.decay.light(index, index);
         this.cell(x * CELL, y * CELL, CELL, lit);
       }
+    }
+    if (this.decayEnabled) {
+      this.decay.fading((index, opacity) => {
+        this.cell((index % FIELD_COLUMNS) * CELL, Math.floor(index / FIELD_COLUMNS) * CELL, CELL, true, opacity);
+      });
     }
   }
 
   /** Одна ячейка: включённая — полным рисунком, выключенная — бледным (если слой сегментов включён). */
-  private cell(x: number, y: number, size: number, lit: boolean): void {
+  private cell(x: number, y: number, size: number, lit: boolean, opacity = 1): void {
     if (!lit && !this.ghost) return;
     const ctx = this.ctx;
-    ctx.globalAlpha = lit ? 1 : GHOST_ALPHA;
+    ctx.globalAlpha = lit ? opacity : GHOST_ALPHA;
     if (this.options.glyph === 'star') {
       // Рамка ячейки и звёздочка-«цветок» из шести лепестков.
       ctx.lineWidth = 0.9;

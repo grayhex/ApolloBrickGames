@@ -6,13 +6,16 @@ export interface TargetLike {
   isContentEditable?: boolean;
 }
 
-const INTERACTIVE_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A', 'SUMMARY']);
+const INPUT_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+const ACTIVATION_TAGS = new Set(['BUTTON', 'A', 'SUMMARY']);
 
 /** Поля ввода, кнопки и ссылки сами обрабатывают клавиши — игра их не перехватывает. */
-export function isInteractiveTarget(target: unknown): boolean {
+export function isInteractiveTarget(target: unknown, code?: string): boolean {
   if (typeof target !== 'object' || target === null) return false;
   const { tagName, isContentEditable } = target as TargetLike;
-  return isContentEditable === true || (typeof tagName === 'string' && INTERACTIVE_TAGS.has(tagName.toUpperCase()));
+  const tag = tagName?.toUpperCase();
+  return isContentEditable === true || (tag !== undefined && (INPUT_TAGS.has(tag) ||
+    ((code === undefined || code === 'Space' || code === 'Enter') && ACTIVATION_TAGS.has(tag))));
 }
 
 export interface KeyEventLike {
@@ -23,11 +26,12 @@ export interface KeyEventLike {
   altKey: boolean;
   metaKey: boolean;
   target: unknown;
+  defaultPrevented?: boolean;
   preventDefault(): void;
 }
 
 export interface KeyboardInputOptions {
-  /** Клавиатура принадлежит игре только пока активна игровая область (например, в фокусе). */
+  /** Клавиатура принадлежит игре, пока оболочка принимает игровой ввод. */
   isActive(): boolean;
   /** Есть ли у клавиши привязка. Непривязанные клавиши игра не трогает. */
   isBound(source: SourceId): boolean;
@@ -70,8 +74,8 @@ export class KeyboardInput {
 
   private readonly onKeyDown: EventListener = (raw): void => {
     const event = raw as unknown as KeyEventLike;
-    if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (!this.options.isActive() || isInteractiveTarget(event.target)) return;
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!this.options.isActive() || isInteractiveTarget(event.target, event.code)) return;
     const source = keySource(event.code);
     if (!this.options.isBound(source)) return;
     event.preventDefault();

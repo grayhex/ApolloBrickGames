@@ -29,6 +29,7 @@ export class PrinceConsole extends MiniConsole {
   private clock = 0;
   private introTicks = 0;
   private played = 0;
+  private liveSalt = 0;
   private overTicks = 0;
   /** Последняя выбранная вариация каждой игры: большая кнопка возвращает к ней. */
   private readonly remembered: number[] = PRINCE_GAMES.map(() => 0);
@@ -218,14 +219,17 @@ export class PrinceConsole extends MiniConsole {
   }
 
   /** В заставке открывает автоплей; в автоплее начинает партию выбранной вариации; после конца партии — ту же заново. */
+  override get runSeed(): number { return (this.baseSeed + Math.imul(this.liveSalt, 0x9e3779b1)) >>> 0; }
+
   override start(): BrickEvent[] {
-    if (this.live) return this.live.start();
+    if (this.live && this.live.phase !== 'over') return this.live.start();
     if (this.princeStage === 'intro') {
       this.princeStage = 'menu';
       this.resetDemo();
       return [{ type: 'move' }];
     }
-    this.live = this.create(this.selNumber, ++this.played);
+    this.liveSalt = ++this.played;
+    this.live = this.create(this.selNumber, this.liveSalt);
     return this.live.start();
   }
 

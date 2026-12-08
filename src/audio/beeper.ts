@@ -1,3 +1,4 @@
+import { connectProfile, type ProfileOutput, type SoundProfile } from './piezo';
 import type { AudioCue, AudioPort, MelodyKind, MusicKind } from './audio';
 import { MelodyPlayer } from './melody';
 import { CUES, type Note } from './phrases';
@@ -64,6 +65,8 @@ export interface AudioContextLike extends TrackContextLike {
   readonly destination: unknown;
   createOscillator(): OscillatorLike;
   createGain(): GainLike;
+  createBiquadFilter?(): BiquadFilterNode;
+  createWaveShaper?(): WaveShaperNode;
   resume(): Promise<void>;
   /** Освободить звуковое устройство (браузер ограничивает число контекстов на странице). Необязательно: у подставных контекстов в тестах его нет. */
   close?(): Promise<void>;
@@ -71,6 +74,7 @@ export interface AudioContextLike extends TrackContextLike {
 
 export interface WebAudioOptions {
   muted?: boolean;
+  soundProfile?: SoundProfile;
   /** Громкость 0…1 (ползунок страницы): эффекты и мелодия-пищалка. */
   volume?: number;
   /** Громкость записи «ремастера» 0…1 (отдельный ползунок; пищалку не затрагивает). */
@@ -100,6 +104,8 @@ export class WebAudioPort implements AudioPort {
   volume: number;
   musicVolume: number;
   private context: AudioContextLike | null = null;
+  private profile: SoundProfile;
+  private profileOutput: ProfileOutput | null = null;
   private master: GainLike | null = null;
   private melodyBus: GainLike | null = null;
   private sfxBus: GainLike | null = null;
@@ -122,11 +128,17 @@ export class WebAudioPort implements AudioPort {
 
   constructor(options: WebAudioOptions = {}) {
     this.muted = options.muted ?? false;
+    this.profile = options.soundProfile ?? 'clean';
     this.volume = clampVolume(options.volume ?? FALLBACK_VOLUME);
     this.musicVolume = clampVolume(options.musicVolume ?? this.volume);
     this.factory = options.factory ?? defaultFactory;
     this.clock = options.clock ?? defaultClock;
     this.track = options.remaster ? new RemasterTrack(options.remaster) : null;
+  }
+
+  setSoundProfile(profile: SoundProfile): void {
+    this.profile = profile;
+    this.profileOutput?.set(profile);
   }
 
   /** Чем звучит мелодия: запись «ремастера» играет, только пока контекст идёт и запись запущена. */
@@ -274,6 +286,7 @@ export class WebAudioPort implements AudioPort {
     const context = this.context;
     this.context = null;
     this.master = null;
+    this.profileOutput = null;
     this.melodyBus = null;
     this.sfxBus = null;
     this.trackGain = null;
@@ -333,7 +346,8 @@ export class WebAudioPort implements AudioPort {
     if (context) {
       this.master = context.createGain();
       this.master.gain.value = this.volume * MASTER_GAIN;
-      this.master.connect(context.destination);
+      this.profileOutput = connectProfile(context, this.master);
+      this.profileOutput?.set(this.profile);
       this.melodyBus = context.createGain();
       this.melodyBus.gain.value = MELODY_GAIN;
       this.melodyBus.connect(this.master);

@@ -1,3 +1,5 @@
+import { parseRunReplay, REPLAY_BYTES, verifyScore } from '../leaderboards/replay';
+import { roomReplayContext } from './roomReplay';
 import { nickname, selection, categoryFor, validScore, validateCategory } from '../leaderboards/category';
 import { HttpError, readJson, json, failure } from './http';
 export interface SqlCursor<T> {
@@ -29,6 +31,7 @@ export class LeaderboardStore {
     for (const ddl of [
       'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
       'CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, guest TEXT NOT NULL, start_key TEXT NOT NULL, toy_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, finish_score INTEGER, finished_at INTEGER, receipt TEXT, UNIQUE(guest,start_key))',
+      'CREATE TABLE IF NOT EXISTS replays (run_id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
       'CREATE INDEX IF NOT EXISTS runs_expiry ON runs(expires_at)',
       'CREATE TABLE IF NOT EXISTS receipts (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL)',
       'CREATE INDEX IF NOT EXISTS receipts_expiry ON receipts(created_at)',
@@ -59,20 +62,29 @@ export class LeaderboardStore {
   }
   async fetch(request: Request): Promise<Response> {
     try {
-      const body = await readJson(request);
+      const op = new URL(request.url).pathname;
+      const body = await readJson(request, op === '/finish' ? REPLAY_BYTES : 8192);
       const category = validateCategory(body['category']);
       return this.storage.transactionSync(() => {
         const existing = this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='category'").toArray()[0];
         if (existing && existing.value !== category) throw new HttpError(409, 'Category mismatch');
         if (!existing) this.sql.exec("INSERT INTO meta(key,value) VALUES('category',?)", category);
-        const op = new URL(request.url).pathname;
         if (op === '/top') {
           const rows = this.sql
-            .exec<{ nickname: string; score: number; toy_id: string }>(
-              'SELECT nickname,score,toy_id FROM entries WHERE hidden=0 ORDER BY score DESC,accepted_seq ASC LIMIT 20',
+            .exec<{ nickname: string; score: number; toy_id: string; run_id: string }>(
+              'SELECT nickname,score,toy_id,entries.run_id FROM entries JOIN replays USING(run_id) WHERE hidden=0 ORDER BY score DESC,accepted_seq ASC LIMIT 20',
             )
             .toArray();
-          return json({ category, entries: rows.map((r, i) => ({ rank: i + 1, nickname: r.nickname, score: r.score, toyId: r.toy_id })) });
+          return json({ category, entries: rows.map((r, i) => ({ rank: i + 1, nickname: r.nickname, score: r.score, toyId: r.toy_id, replayId: r.run_id })) });
+        }
+        if (op === '/replay') {
+          const id = body['id'];
+          if (typeof id !== 'string' || !/^[\da-f-]{36}$/i.test(id)) throw new HttpError(400, 'Invalid replay ID');
+          const replay = this.sql.exec<{ payload: string }>(
+            'SELECT payload FROM replays JOIN entries USING(run_id) WHERE entries.run_id=? AND hidden=0', id,
+          ).toArray()[0];
+          if (!replay) throw new HttpError(404, 'Replay not found');
+          return json({ replay: JSON.parse(replay.payload) });
         }
         if (op === '/export') {
           const cursor = Number(body['cursor'] ?? 0);
@@ -106,6 +118,7 @@ export class LeaderboardStore {
           const now = Date.now(),
             runId = crypto.randomUUID();
           this.sql.exec('DELETE FROM runs WHERE expires_at<?', now - 7 * RUN_TTL);
+          this.sql.exec('DELETE FROM replays WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.run_id=replays.run_id) AND NOT EXISTS (SELECT 1 FROM entries WHERE entries.run_id=replays.run_id)');
           this.sql.exec('DELETE FROM receipts WHERE created_at<?', now - 8 * RUN_TTL);
           this.sql.exec('DELETE FROM limits WHERE window<?', Math.floor(now / 60000) - 2);
           this.sql.exec(
@@ -123,10 +136,19 @@ export class LeaderboardStore {
         if (op === '/finish') {
           const score = validScore(body['score']);
           if (run.finish_score !== null && run.finish_score !== score) throw new HttpError(409, 'Score already final');
-          this.sql.exec('UPDATE runs SET finish_score=?,finished_at=COALESCE(finished_at,?) WHERE run_id=?', score, Date.now(), run.run_id);
+          const replay = parseRunReplay(body['replay']);
+          const payload = JSON.stringify(replay);
+          const previousReplay = this.sql.exec<{ payload: string }>('SELECT payload FROM replays WHERE run_id=?', run.run_id).toArray()[0];
+          if (previousReplay) {
+            if (previousReplay.payload !== payload) throw new HttpError(409, 'Replay already final');
+          } else {
+            if (verifyScore(replay, roomReplayContext, category, run.toy_id) !== score) throw new HttpError(422, 'Replay score mismatch');
+            this.sql.exec('INSERT INTO replays(run_id,payload) VALUES(?,?)', run.run_id, payload);
+            this.sql.exec('UPDATE runs SET finish_score=?,finished_at=COALESCE(finished_at,?) WHERE run_id=?', score, Date.now(), run.run_id);
+          }
           const final = run.finish_score ?? score;
           // Предлагать публикацию имеет смысл, только если результат больше нуля и лучше уже опубликованного этим же игроком (гость — подписанная cookie).
-          const published = this.sql.exec<{ score: number }>('SELECT score FROM entries WHERE guest=?', guest).toArray()[0];
+          const published = this.sql.exec<{ score: number }>('SELECT score FROM entries JOIN replays USING(run_id) WHERE guest=?', guest).toArray()[0];
           return json({ ok: true, score: final, toyId: run.toy_id, publishable: final > 0 && (!published || final > published.score), personalBest: published?.score ?? null });
         }
         if (op === '/status' || op === '/publish') {
@@ -136,11 +158,11 @@ export class LeaderboardStore {
             if (receipt.nickname !== name) throw new HttpError(409, 'Run already published');
             return json(receipt);
           }
-          if (run.finish_score === null) throw new HttpError(409, 'Run not completed');
+          if (run.finish_score === null || !this.sql.exec('SELECT 1 FROM replays WHERE run_id=?', run.run_id).toArray().length) throw new HttpError(409, 'Run not completed');
           if (run.finish_score <= 0) throw new HttpError(409, 'Nothing to publish: the score is zero');
           if (op === '/status') return json({ pending: true });
           this.limit(guest, 'publish', 6);
-          const previous = this.sql.exec<{ score: number }>('SELECT score FROM entries WHERE guest=?', guest).toArray()[0];
+          const previous = this.sql.exec<{ score: number }>('SELECT score FROM entries JOIN replays USING(run_id) WHERE guest=?', guest).toArray()[0];
           const best = !previous || run.finish_score > previous.score;
           const now = Date.now();
           const sequence = this.sql

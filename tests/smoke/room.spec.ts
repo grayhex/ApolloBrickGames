@@ -76,7 +76,7 @@ test('по умолчанию открывается уровень 1 (mario-1) 
   expect((await snap(page)).level).toBe('mario-1');
   // Ни плашки DEMO, ни подсказок, ни статусов, ни отладки: игрушка, две панели по бокам и системное меню в уголке.
   for (const id of ['#badge', '#subtitle', '#debug-toggle', '#row-timer', '#controls-hint', '#status-keyboard', '#status-gamepad', '#overlay', '#focus-hint', '.shell__footer']) {
-    await expect(page.locator(id)).toBeHidden();
+    await expect(page.locator(id)).toHaveCount(0);
   }
   const text = await page.locator('body').innerText();
   for (const word of ['DEMO', 'демо', 'Готов к старту', 'Кликните', 'Клавиатура:', 'тестовая комната', 'Таймер']) {

@@ -22,6 +22,12 @@
     <meta name="twitter:image" content="https://brick-game.online/brand/brick-game-online-share.png" />
     <meta name="twitter:image:alt" content="Карманный тетрис — значок Brick Game Online" />
     <link rel="icon" type="image/svg+xml" href="/brand/brick-game-online-icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/brand/brick-game-online-icon-192.png" />
+    <meta name="theme-color" content="#111318" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <title>Brick Game Online</title>
     <script>
       // Фон игрушки применяется сразу, чтобы страница не мигала тёмным до загрузки данных (технические страницы остаются тёмными).
@@ -37,17 +43,17 @@
     <main class="shell">
       <h1 class="visually-hidden">Crocodile Mario</h1>
         <div class="topleft chrome-dock" id="topleft">
-          <span class="devs" id="devices" role="group" aria-label="Устройство управления">
-            <span class="dev" data-device="keyboard" data-state="ready" title="Клавиатура"></span>
-            <span class="dev" data-device="gamepad" data-state="ready" title="Геймпад" hidden></span>
-            <button type="button" class="dev dev--pause" data-device="pause" data-state="off" title="Игра не на паузе" aria-pressed="false"></button>
+          <span class="devs" id="devices" role="group" aria-label="Устройство управления" data-i18n-attrs="aria-label=dev.aria">
+            <span class="dev" data-device="keyboard" data-state="ready" title="Клавиатура" data-i18n-attrs="title=dev.keyboard"></span>
+            <span class="dev" data-device="gamepad" data-state="ready" title="Геймпад" data-i18n-attrs="title=dev.gamepad" hidden></span>
+            <button type="button" class="dev dev--pause" data-device="pause" data-state="off" title="Игра не на паузе" data-i18n-attrs="title=dev.running" aria-pressed="false"></button>
           </span>
       <nav class="corner" id="corner" aria-label="Сервис" data-i18n-attrs="aria-label=corner.nav">
         <button type="button" class="corner__btn" id="corner-settings" title="Настройки" aria-label="Настройки" data-i18n-attrs="title=corner.settings;aria-label=corner.settings">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.67 4.14a2.34 2.34 0 0 1 4.66 0 2.34 2.34 0 0 0 3.32 1.92 2.34 2.34 0 0 1 2.33 4.03 2.34 2.34 0 0 0 0 3.82 2.34 2.34 0 0 1-2.33 4.03 2.34 2.34 0 0 0-3.32 1.92 2.34 2.34 0 0 1-4.66 0 2.34 2.34 0 0 0-3.32-1.92 2.34 2.34 0 0 1-2.33-4.03 2.34 2.34 0 0 0 0-3.82 2.34 2.34 0 0 1 2.33-4.03 2.34 2.34 0 0 0 3.32-1.92Z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
         <button type="button" class="corner__btn" id="corner-theme" data-theme="dark" aria-label="Светлый фон" title="Светлый фон"></button>
-        <button type="button" class="corner__btn corner__btn--lang" id="corner-lang" data-lang="ru" aria-label="Язык интерфейса" title="Сменить язык на English">
+        <button type="button" class="corner__btn corner__btn--lang" id="corner-lang" data-lang="ru" aria-label="Язык интерфейса" title="Сменить язык на английский">
           <span class="lang__opt" data-opt="ru">RU</span><span class="lang__sep" aria-hidden="true">/</span><span class="lang__opt" data-opt="en">EN</span>
         </button>
 
@@ -59,11 +65,6 @@
       </nav>
         </div>
       <div class="site-brand"><a class="site-brand__link" id="site-brand" href="./" title="Brick Game Online" data-i18n-attrs="title=brand.home"><img src="/brand/brick-game-online-collage.webp" alt="Brick Game Online" width="1200" height="462" /></a></div>
-
-      <header class="shell__header" id="tech-header">
-        <span class="badge" id="badge" role="note"></span>
-        <p class="shell__sub" id="subtitle"></p>
-      </header>
 
       <div class="arena" id="arena" data-shell="blue" data-view="closed" data-closed>
         <header class="brand" id="brand">
@@ -157,12 +158,6 @@
                     data-i18n-attrs="aria-label=stage.screen"
                   >
                     <canvas id="screen" aria-hidden="true"></canvas>
-                    <div class="overlay" id="overlay" hidden>
-                      <p class="overlay__title" id="overlay-title"></p>
-                      <p class="overlay__hint" id="overlay-hint"></p>
-                      <button type="button" class="btn btn--primary" id="overlay-action"></button>
-                    </div>
-                    <p class="focus-hint" id="focus-hint" hidden>Кликните по игре, чтобы управлять с клавиатуры</p>
                   </div>
                 </div>
               </div>
@@ -409,45 +404,8 @@
       <aside class="side side--ctl" id="side-ctl" aria-labelledby="ctl-title"></aside>
       </div>
 
-      <div class="toolbar" role="toolbar" aria-label="Управление игрой">
-        <button type="button" class="btn" id="btn-pause">Пауза</button>
-        <button type="button" class="btn" id="btn-restart">Рестарт</button>
-        <button type="button" class="btn" id="btn-settings">Настройки…</button>
-        <label class="toolbar__check" id="ghost-toggle" hidden>
-          <input type="checkbox" id="chk-ghost" /> Неактивные сегменты
-        </label>
-        <label class="toolbar__check" id="sound-toggle">
-          <input type="checkbox" id="chk-sound" /> Звук
-        </label>
-        <label class="toolbar__check" id="debug-toggle"><input type="checkbox" id="chk-debug" /> Отладка</label>
-      </div>
-
-      <section class="status" aria-live="polite" aria-label="Состояние ввода">
-        <p><strong>Клавиатура:</strong> <span id="status-keyboard"></span></p>
-        <p><strong>Геймпад:</strong> <span id="status-gamepad"></span></p>
-        <p id="row-timer"><strong>Таймер участка (demo):</strong> <span id="status-timer"></span></p>
-        <p class="status__hint" id="controls-hint"></p>
-        <p class="status__warn" id="status-warning" hidden></p>
-        <p class="status__content" id="status-content"></p>
-      </section>
-
-      <aside class="debug" id="debug" hidden aria-label="Отладочная панель">
-        <h2>Отладка</h2>
-        <pre id="debug-text"></pre>
-        <div class="debug__row">
-          <label><input type="checkbox" id="chk-grid" /> Сетка</label>
-          <label><input type="checkbox" id="chk-collisions" /> Коллизии</label>
-          <button type="button" class="btn" id="btn-step">Шаг (1 такт, на паузе)</button>
-          <button type="button" class="btn" id="btn-debug-restart">Перезапуск демо</button>
-        </div>
-      </aside>
-
-      <p class="shell__footer"><a id="route-link" href="#/">Однокомнатное демо</a></p>
-
-      <section class="sheet" id="sheet" hidden aria-label="Контрольный лист ресурсов"></section>
-
       <section class="fatal" id="fatal" role="alert" hidden>
-        <h2>Не удалось запустить игру</h2>
+        <h2 data-i18n="fatal.title">Не удалось запустить игру</h2>
         <pre id="fatal-text"></pre>
       </section>
     </main>

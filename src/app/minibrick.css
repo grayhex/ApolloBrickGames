@@ -121,3 +121,7 @@ body .toy[data-model='minibrick'] .toy__band::before {
 .toy[data-model='minibrick'] #screen {
   display: none;
 }
+
+.minibrick-lcd[data-decay][data-power='on'] .lcd-seg:not([data-on]) {
+  transition: opacity 65ms ease-out;
+}

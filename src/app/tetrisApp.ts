@@ -1,8 +1,13 @@
+import { challengeMenu, mountChallengeLink } from './challenge';
+import { replayCabinet, replayInputs, replayMatrixStep, RunFrames } from '../leaderboards/replay';
+import { ReplayViewer } from './replayViewer';
+import { CabinetJournal } from './cabinetMemory';
+import { clearPowerMemory, gameKeysAvailable, readPowerMemory, savePowerMemory } from './powerMemory';
 import { NativeScreen } from '../render/nativeScreen';
 import { LeaderboardCard } from './leaderboard';
 import { ACTIONS } from '../core/actions';
 import { BrickAudio } from '../audio/brick';
-import { actionBit, maskOf, type InputFrame, type Phase } from '../core';
+import { actionBit, CORE_ACTIONS, makeFrame, maskOf, type InputFrame, type Phase } from '../core';
 import { WebAudioPort } from '../audio/beeper';
 import { browserGamepadProvider, type GamepadStatus } from '../input/gamepad';
 import { boundSources, keySource } from '../input/bindings';
@@ -124,10 +129,47 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
   let gamepadStatus: GamepadStatus = { kind: 'none' };
 
   const seed = Number.parseInt(params.get('seed') ?? '', 10) || (Date.now() % 0x7fffffff) || DEFAULT_SEED;
-  const cabinet = createCabinet(model, { seed, loadHi, defs: BRICK_GAMES });
-  if (powered && cabinet.bootCheck) bootTicks = BOOT_TICKS;
+  const create = (seed: number, menu?: Parameters<typeof createCabinet>[1]['menu']) =>
+    createCabinet(model, { seed, loadHi, defs: BRICK_GAMES, ...(menu ? { menu } : {}) });
+  const challenge = challengeMenu(model, params);
+  const configuration = JSON.stringify([model.defaultEntry ?? model.defaultGame, model.games]);
+  const memory = challenge ? null : readPowerMemory(toyId);
+  const restored = CabinetJournal.restore(memory, configuration, create);
+  let runFrames = new RunFrames();
+  let hasReplay = false;
+  if (restored && memory && typeof memory === 'object' && 'runFrames' in memory) {
+    try {
+      runFrames = RunFrames.restore(memory.runFrames);
+      hasReplay = true;
+    } catch { /* old or invalid recording */ }
+  }
+  let cabinet = restored?.cabinet ?? create(seed, challenge);
+  let journal = restored?.journal ?? new CabinetJournal(seed, configuration, challenge);
+  if (!restored && powered && cabinet.bootCheck) bootTicks = BOOT_TICKS;
+
+  const command = (name: 'start' | 'pause' | 'resume' | 'startButton' | 'powerOn' | 'restart'): CabinetEvent[] => {
+    const events = name === 'startButton' ? (cabinet.startButton?.() ?? cabinet.pause()) : cabinet[name]();
+    if (events.length > 0 || name === 'powerOn' || name === 'restart') journal.command(name);
+    if (name === 'start' && events.some(event => event.type === 'started')) {
+      runFrames = new RunFrames();
+      hasReplay = true;
+    }
+    if (name === 'startButton' && hasReplay && events.some(event => event.type !== 'paused')) runFrames.push(makeFrame({ pressed: ['start'] }));
+    return events;
+  };
+  const selectGame = (id: string): void => {
+    if (cabinet.selectGame(id)) journal.select(id);
+  };
+  const cabinetFrame = (kind: 'step' | 'menu', frame: InputFrame): CabinetEvent[] => {
+    journal.frame(kind, frame);
+    if (kind === 'step' && hasReplay) {
+      const mask = CORE_ACTIONS & ~maskOf('start', 'pause');
+      runFrames.push({ pressed: frame.pressed & mask, held: frame.held & mask, released: frame.released & mask });
+    }
+    return cabinet[kind](frame);
+  };
   let leaderboard: LeaderboardCard | null = null;
-  let rankedPartyStarted = false;
+  let rankedPartyStarted = hasReplay && (cabinet.phase === 'playing' || cabinet.phase === 'paused');
   let rankedPhase = cabinet.phase;
   const selectRanking = (): void => {
     const r=cabinet.ranking;
@@ -135,12 +177,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
   };
   if (params.has('debug')) Object.defineProperty(window, model.menu ? '__brick' : '__tetris', { configurable: true, get: () => cabinet.debugTarget() });
 
-  const isKeyboardActive = (): boolean => {
-    if (settingsDialog.isOpen || infoPanel.boxOpen) return false;
-    if (view === 'closed') return false; // пока крышка закрыта, игре клавиши не принадлежат: Enter или пробел открывают игрушку
-    const active = document.activeElement;
-    return active === null || active === document.body || refs.gameArea.contains(active);
-  };
+  const isKeyboardActive = (): boolean => powered && view !== 'closed' && context !== 'menu' && gameKeysAvailable();
   const hub = new InputHub({
     keyboardTarget: window,
     provider: browserGamepadProvider(),
@@ -162,7 +199,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     onPointerUse: () => refocusGame(),
     // Выбор игры в левой панели переключает меню консоли (пока она в меню); «запуск» выбирает игру и начинает партию.
     onChoose: (id) => {
-      if (powered && bootTicks === 0 && cabinet.inMenu) cabinet.selectGame(id);
+      if (powered && bootTicks === 0 && cabinet.inMenu) selectGame(id);
     },
     onLaunch: (id) => launchGame(id),
   });
@@ -225,8 +262,11 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     refs.toy.dataset['shell'] = currentShell;
     refs.arena.dataset['shell'] = currentShell;
     screen.setGhost(ghostOn());
+    screen.setDecay(display.lcdDecay);
+    audio.setSoundProfile(display.soundProfile);
     audio.setMuted(!display.sound);
     audio.setVolume(display.volume);
+    brickAudio.setSoundProfile(display.soundProfile);
     brickAudio.setMuted(!display.sound);
     brickAudio.setVolume(display.volume);
     applyTheme(display.theme);
@@ -235,6 +275,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     refs.gameArea.dataset['music'] = 'none';
     controls.update({
       shell: currentShell,
+      lcdDecay: display.lcdDecay,
       sound: display.sound,
       volume: display.volume,
       musicVolume: musicVolumeOf(display),
@@ -290,7 +331,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
       leaderboard?.begin();
     }
     if(cabinet.phase==='over'&&(rankedPhase!=='over'||started)){
-      leaderboard?.finish(cabinet.score);
+      leaderboard?.finish(cabinet.score, cabinet.runSeed, hasReplay ? runFrames.snapshot() : null);
       rankedPartyStarted = false;
     }
     rankedPhase=cabinet.phase;
@@ -323,23 +364,23 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     switch (cabinet.phase) {
       case 'ready':
       case 'over':
-        if (startCmd) emit(cabinet.start());
-        else if (cabinet.inMenu) emit(cabinet.menu(raw));
+        if (startCmd) emit(command('start'));
+        else if (cabinet.inMenu) emit(cabinetFrame('menu', raw));
         break;
       case 'paused':
-        if (startCmd || pauseCmd) emit(cabinet.resume());
+        if (startCmd || pauseCmd) emit(command('resume'));
         break;
       case 'playing':
-        if (pauseCmd) emit(cabinet.pause());
-        else if (startCmd) emit(cabinet.startButton?.() ?? cabinet.pause());
-        else emit(cabinet.step(raw));
+        if (pauseCmd) emit(command('pause'));
+        else if (startCmd) emit(command('startButton'));
+        else emit(cabinetFrame('step', raw));
         break;
     }
   }
 
   /** Скрытие вкладки, потеря фокуса, отключение геймпада: пауза, очистка ввода и времени. */
   function suspend(): void {
-    emit(cabinet.pause());
+    emit(command('pause'));
     hub.resetDevices();
     hub.tracker.reset();
     stepper.reset();
@@ -363,6 +404,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     signal,
     onOpen: openMenu,
     onClose: closeMenu,
+    onDisplayChange: () => applyDisplay(),
   });
 
   /** Навигация по настройкам с геймпада: вверх/вниз — фокус, подтвердить — нажатие, назад — закрыть. */
@@ -411,15 +453,15 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
       return;
     }
     if (!cabinet.inMenu || cabinet.phase !== 'ready') restartGame();
-    cabinet.selectGame(id);
-    emit(cabinet.start());
+    selectGame(id);
+    emit(command('start'));
     refocusGame();
   };
+  let firstPower = !powered && !restored;
   const setPower = (on: boolean): void => {
     if (on === powered) return;
     powered = on;
-    rankedPartyStarted = false;
-    if(!on)leaderboard?.cancel();
+    if (!on) savePower();
     if (!on) pendingLaunch = null; // отложенный запуск из справки не должен сработать при следующем включении
     if (on && view === 'closed') {
       view = 'full';
@@ -431,23 +473,36 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     brickAudio.silence();
     hub.tracker.reset();
     if (on) {
-      cabinet.restart();
-      bootTicks = cabinet.bootCheck ? BOOT_TICKS : 0;
-      unlockAudio(); // кнопка ON/OFF срабатывает раньше слушателя окна: без этого мелодия заставки не успевала бы зазвучать
-      emit(cabinet.powerOn());
+      if (firstPower) {
+        bootTicks = cabinet.bootCheck ? BOOT_TICKS : 0;
+        unlockAudio();
+        emit(command('powerOn'));
+      }
+      firstPower = false;
       if (model.universal) { brickAudio.unlock(); brickAudio.play({type:'started'}, 'brickgame', true); }
     } else {
-      suspend();
       audio.play('powerOff');
     }
   };
+  const savePower = (): void => {
+    suspend();
+    const snapshot = journal.snapshot();
+    if (snapshot) savePowerMemory(toyId, { ...snapshot, ...(hasReplay ? { runFrames: runFrames.snapshot() } : {}) });
+    else clearPowerMemory(toyId);
+  };
+  window.addEventListener('pagehide', () => { if (powered) savePower(); }, { signal });
   refs.toy.dataset['power'] = powered ? 'on' : 'off';
   const restartGame = (): void => {
     rankedPartyStarted = false;
     leaderboard?.cancel();
     persistHi();
     brickAudio.silence();
-    cabinet.restart();
+    cabinet = create(seed);
+    journal = new CabinetJournal(seed, configuration);
+    command('restart');
+    hasReplay = false;
+    clearPowerMemory(toyId);
+    rankedPhase = cabinet.phase;
     hub.tracker.reset();
     stepper.reset();
     refocusGame();
@@ -473,7 +528,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
   const hotkeys: Record<string, 'onoff' | 'sound'> = { KeyO: 'onoff', KeyM: 'sound' };
   const hotkeyAllowed = (event: KeyboardEvent): 'onoff' | 'sound' | null => {
     const id = hotkeys[event.code];
-    if (!id || event.ctrlKey || event.altKey || event.metaKey || !isKeyboardActive()) return null;
+    if (!id || event.ctrlKey || event.altKey || event.metaKey || view === 'closed' || context === 'menu' || !gameKeysAvailable()) return null;
     return boundSources(hub.settings.keyboard).has(keySource(event.code)) ? null : id;
   };
   window.addEventListener('keydown', (event) => {
@@ -533,8 +588,8 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
   refs.gameArea.addEventListener('pointerdown', () => {
     if (view !== 'screen') return;
     if (!powered) setPower(true);
-    else if (cabinet.phase === 'ready' || cabinet.phase === 'over') emit(cabinet.start());
-    else if (cabinet.phase === 'paused') emit(cabinet.resume());
+    else if (cabinet.phase === 'ready' || cabinet.phase === 'over') emit(command('start'));
+    else if (cabinet.phase === 'paused') emit(command('resume'));
   }, { signal });
 
   // ── Пульт справа и угловое меню ──────────────────────────────────────
@@ -561,6 +616,10 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     },
     setMusicVolume: none,
     setMusic: none,
+    setLcdDecay: (enabled) => {
+      hub.updateSettings(s => { s.display.lcdDecay = enabled; });
+      applyDisplay();
+    },
     toggleGhost: () => {
       hub.updateSettings((s) => {
         s.display.ghost = !ghostOn();
@@ -587,14 +646,45 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     signal,
   });
   toyPanel.bindRemote(refs.sideCtl);
-  leaderboard=new LeaderboardCard(refs.sideCtl,signal);
+  mountChallengeLink(refs.sideCtl, toyId, () => ({
+    game: Number(cabinet.info['gameNumber'] ?? 1),
+    variant: Number(cabinet.info['variantNumber'] ?? 1),
+    level: cabinet.ranking.level,
+    speed: cabinet.ranking.speed,
+  }), signal);
+  let playback: ReturnType<typeof replayCabinet> | null = null;
+  const viewer = new ReplayViewer(refs.gameArea, refs.toy, signal, () => {
+    playback = null;
+    hub.resetDevices();
+    hub.tracker.reset();
+    stepper.reset();
+    refocusGame();
+  });
+  leaderboard = new LeaderboardCard(refs.sideCtl, signal, (replay) => {
+    const game = replayCabinet(replay);
+    const inputs = replayInputs(replay.frames);
+    suspend();
+    setView('full');
+    playback = game;
+    viewer.start({
+      tickHz: TETRIS_TICK_HZ,
+      step: () => {
+        const frame = inputs.next();
+        if (frame.done) return false;
+        replayMatrixStep(game, frame.value);
+        return true;
+      },
+    });
+    refocusGame();
+  });
   selectRanking();
+  if (rankedPartyStarted) leaderboard.begin();
 
   const corner = new CornerNav(
     { devices: refs.devices, theme: refs.cornerTheme },
     {
       toggleGhost: panelActions.toggleGhost,
-      togglePause: () => { if (powered) emit(cabinet.phase === 'paused' ? cabinet.resume() : cabinet.pause()); },
+      togglePause: () => { if (powered) emit(cabinet.phase === 'paused' ? command('resume') : command('pause')); },
       toggleTheme: () => {
         hub.updateSettings((s) => {
           s.display.theme = THEMES.find((theme) => theme !== s.display.theme) ?? 'dark';
@@ -644,6 +734,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
   let lastStatus = '';
   const updateUi = (): void => {
     selectRanking();
+    leaderboard?.personalBest(cabinet.hiScore);
     setData('toy', model.id);
     infoPanel.setActive(String(cabinet.info['entry'] ?? cabinet.activeGame));
     if (model.universal) refs.toy.dataset['fire'] = cabinet.usesFire ? 'on' : 'off'; // кнопка FIRE рисуется только у игр, где она нужна
@@ -690,8 +781,20 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
     resizeTimer = life.timeout(enableMotion, 200);
   }, { signal });
 
+  let previousFrame: number | null = null;
   function frame(now: number): void {
+    const dt = previousFrame === null ? 0 : now - previousFrame;
+    previousFrame = now;
     hub.poll();
+    if (viewer.active) {
+      if (hub.tracker.down) viewer.stop();
+      viewer.frame(now);
+      if (playback) {
+        lastScene = playback.scene({ sound: false, allOn: false });
+        screen.render(lastScene, dt);
+        return;
+      }
+    }
     if (powered) stepper.advance(now, tick); // и пока открыты настройки: в такте ввод идёт в навигацию по диалогу
     toyPanel.sync(hub.tracker.down);
     audio.update();
@@ -702,7 +805,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
       return;
     }
     lastScene = cabinet.scene({ sound: hub.settings.display.sound, allOn: bootTicks > 0 });
-    screen.render(lastScene);
+    screen.render(lastScene, dt);
     applyGlitch(now);
     updateUi();
   }
@@ -714,6 +817,7 @@ export async function startTetrisApp(toyId: ToyId, carryIn?: Carry): Promise<App
       life.dispose();
       delete refs.toy.dataset['fire'];
     },
+    savePower: () => { if (powered) savePower(); },
     carry: () => ({ view, shell: currentShell, powered }),
   };
 }

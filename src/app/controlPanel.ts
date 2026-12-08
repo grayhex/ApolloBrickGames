@@ -20,6 +20,7 @@ export interface ControlPanelActions {
   setMusicVolume(volume: number, commit: boolean): void;
   setMusic(music: Music): void;
   toggleGhost(): void;
+  setLcdDecay?(enabled: boolean): void;
   setView(view: View): void;
   pickOriginal(number: number): void;
   pickBundled(levelId: string): void;
@@ -29,6 +30,7 @@ export interface ControlPanelActions {
 /** Состояние звука, корпуса, вида и уровня в правой панели. */
 export interface ControlPanelView {
   shell: Shell;
+  lcdDecay?: boolean;
   sound: boolean;
   /** Громкость звука 0…1. */
   volume: number;
@@ -136,6 +138,7 @@ export class ControlPanel {
   private readonly musicButtons = new Map<Music, HTMLButtonElement>();
   private musicRoot: HTMLElement | null = null;
   private remasterStatus: RemasterStatus = 'idle';
+  private readonly decay = h('input', { type: 'checkbox', id: 'lcd-decay' });
   private readonly viewButtons = new Map<View, HTMLButtonElement>();
   private readonly tiles = new Map<number, HTMLButtonElement>();
   private readonly tiles2: { tile: HTMLButtonElement; slot: OriginalSlot }[] = [];
@@ -261,6 +264,10 @@ export class ControlPanel {
         this.label(h('span'), value === 'on' ? 'segments.on' : 'segments.off')));
     }
     segments.append(choices);
+    if (actions.setLcdDecay) {
+      segments.append(h('label', { class: 'settings__row' }, this.decay, this.label(h('span'), 'segments.decay')));
+      this.decay.addEventListener('change', () => actions.setLcdDecay?.(this.decay.checked));
+    }
 
     // ── Уровни ───────────────────────────────────────────────────────────
     const grid = this.label(h('div', { class: 'lvgrid', id: 'original-levels', role: 'group' }), 'lv.originalAria', 'aria-label');
@@ -389,6 +396,7 @@ export class ControlPanel {
   update(view: ControlPanelView): void {
     this.lastView = view;
     this.root.dataset['shell'] = view.shell;
+    this.decay.checked = view.lcdDecay ?? false;
     this.picker.set(view.shell);
 
     const sound = this.soundToggle;

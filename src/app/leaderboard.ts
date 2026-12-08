@@ -1,3 +1,6 @@
+import { isMiniToy, miniProfile } from '../leaderboards/miniProfile';
+import { makeRunReplay, parseRunReplay, type RunReplay } from '../leaderboards/replay';
+import type { GameContext, ReplayFrame } from '../core';
 import { nativeVariant } from '../devices/catalog';
 import { rulesetFor } from '../games/rulesets';
 import {
@@ -11,7 +14,7 @@ import {
 } from '../leaderboards/category';
 import { GAMES } from '../games/catalog';
 import { BRICK_GAMES } from '../brick/games';
-import { TOYS } from './toys';
+import { toyName, TOYS } from './toys';
 import { h } from './dom';
 import { getLang, onLangChange } from './i18n';
 import { miniConsole } from './shellPicker';
@@ -41,6 +44,9 @@ const COPY = {
     invalid: 'Ник: 2–20 видимых символов, без разметки и управляющих знаков.',
     privacy: 'Без регистрации. Ник сохраняется в этом браузере. Публикация добровольная.',
     retry: 'Обновить',
+    personal: 'Личный рекорд',
+    watch: 'Смотреть запись',
+    replayFailed: 'Не удалось открыть запись.',
     recording: 'Регистрация результата…',
     disabled: 'Эта партия не зарегистрирована в общем рейтинге. Локальные рекорды работают.',
   },
@@ -69,6 +75,9 @@ const COPY = {
     invalid: 'Nickname: 2–20 visible characters, without markup or control characters.',
     privacy: 'No account required. Nickname stays in this browser. Publishing is optional.',
     retry: 'Refresh',
+    personal: 'Personal Best',
+    watch: 'Watch replay',
+    replayFailed: 'Could not open replay.',
     recording: 'Registering result…',
     disabled: 'This run was not registered for global scores. Local records still work.',
   },
@@ -180,6 +189,7 @@ export class LeaderboardCard {
   private category = '';
   private selectionKey = '';
   private eligible = false;
+  private best = 0;
   private entries: TopEntry[] = [];
   private expanded = false;
   private loading = false;
@@ -189,12 +199,15 @@ export class LeaderboardCard {
   private ticket: Promise<Ticket | null> | null = null;
   private finished: { ticket: Ticket; score: number } | null = null;
   private finalScore: number | null = null;
+  private finalReplay: RunReplay | null = null;
   private status: 'recording' | 'saved' | 'lower' | 'failed' | 'disabled' | null = null;
   private busy = false;
   private publication: AbortController | null = null;
   private readonly signal: AbortSignal;
   private readonly pageEligible: boolean;
-  constructor(parent: HTMLElement, signal: AbortSignal) {
+  private readonly onReplay: ((replay: RunReplay) => void) | undefined;
+  constructor(parent: HTMLElement, signal: AbortSignal, onReplay?: (replay: RunReplay) => void) {
+    this.onReplay = onReplay;
     this.signal = signal;
     this.pageEligible = rankedPage(location.search, location.hash);
     parent.append(this.root);
@@ -214,7 +227,8 @@ export class LeaderboardCard {
     const identity = `${value.gameId}:${value.mode}:${value.toyId}:${value.profileId ?? ''}:${value.variantId ?? ''}`,
       eligible = this.pageEligible && standard;
     if (identity === this.selectionKey && eligible === this.eligible) return;
-    const selection = { ...value, rulesetVersion: nativeVariant(value.profileId ?? '',value.variantId ?? '')?.rulesetVersion ?? rulesetFor(value.gameId,value.mode), startProfile: startProfileFor(value.gameId,value.toyId,value.mode) };
+    const compact = isMiniToy(value.toyId) ? miniProfile(value.toyId, value.variantId ?? '') : null;
+    const selection = { ...value, rulesetVersion: compact?.rulesetVersion ?? nativeVariant(value.profileId ?? '',value.variantId ?? '')?.rulesetVersion ?? rulesetFor(value.gameId,value.mode), startProfile: startProfileFor(value.gameId,value.toyId,value.mode) };
     let category: string;
     try {
       category = categoryFor(selection);
@@ -228,6 +242,7 @@ export class LeaderboardCard {
     this.selectionKey = identity;
     this.eligible = eligible;
     this.selected = selection;
+    this.best = this.readBest(category, selection.toyId);
     if (changed) {
       this.category = category;
       this.entries = [];
@@ -242,6 +257,7 @@ export class LeaderboardCard {
     this.generation++;
     this.finished = null;
     this.finalScore = null;
+    this.finalReplay = null;
     this.status = null;
     const selected = this.selected ? { ...this.selected } : null;
     if (!this.eligible || !selected) {
@@ -267,12 +283,55 @@ export class LeaderboardCard {
     this.ticket = null;
     this.finished = null;
     this.finalScore = null;
+    this.finalReplay = null;
     this.status = null;
     this.render();
   }
-  finish(score: number): void {
+  private bestKey(category: string, toyId: string): string {
+    return `brick-game:personal-best:${toyId}:${category}`;
+  }
+
+  private readBest(category: string, toyId: string): number {
+    try {
+      const value = Number(localStorage.getItem(this.bestKey(category, toyId)));
+      return Number.isSafeInteger(value) && value > 0 ? value : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  personalBest(score: number): void {
+    if (!this.selected || score <= this.best) return;
+    this.best = score;
+    try { localStorage.setItem(this.bestKey(this.category, this.selected.toyId), String(score)); } catch { /* session best still works */ }
+    this.render();
+  }
+
+  private async watch(entry: TopEntry, button: HTMLButtonElement): Promise<void> {
+    const category = this.category;
+    button.disabled = true;
+    try {
+      const data = await api(`replay?category=${encodeURIComponent(category)}&id=${encodeURIComponent(entry.replayId ?? '')}`);
+      if (!this.signal.aborted && category === this.category) this.onReplay?.(parseRunReplay(data['replay']));
+    } catch {
+      if (!this.signal.aborted) {
+        const status = this.root.querySelector('.leaderboard__status');
+        if (status) status.textContent = COPY[getLang()].replayFailed;
+      }
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  finish(score: number, seed?: number, frames?: ReplayFrame[] | null, ctx?: GameContext): void {
+    this.personalBest(score);
     const pending = this.ticket;
-    if (!pending) return;
+    if (!pending || seed === undefined || !frames?.length || !this.selected) return;
+    this.sendFinish(score, makeRunReplay(this.selected, seed, frames, ctx), pending);
+  }
+
+  private sendFinish(score: number, replay: RunReplay, pending: Promise<Ticket | null>): void {
+    this.finalReplay = replay;
     const generation = this.generation;
     this.finalScore = score;
     this.status = 'recording';
@@ -287,7 +346,7 @@ export class LeaderboardCard {
           }
           return;
         }
-        const result = await api('finish', { category: ticket.category, runId: ticket.runId, score });
+        const result = await api('finish', { category: ticket.category, runId: ticket.runId, score, replay });
         if (this.signal.aborted || generation !== this.generation) return;
         // Публикацию не предлагаем, если результат нулевой или не лучше уже опубликованного этим игроком (знает сервер: гость определяется подписанной cookie).
         this.finished = result['publishable'] === false ? null : { ticket, score };
@@ -352,7 +411,9 @@ export class LeaderboardCard {
       { class: 'leaderboard__caption' },
       `${game}${mode ? ` · ${mode}` : ''}${this.category.endsWith('matrix-fire') ? ' · FIRE' : ''}`,
     );
-    if (selected) caption.title = BRICK_GAMES[selected.gameId]?.modes[selected.mode]?.name[getLang()] ?? game;
+    if (selected) caption.title = (isMiniToy(selected.toyId) ? miniProfile(selected.toyId, selected.variantId ?? '')?.def : BRICK_GAMES[selected.gameId])?.modes[selected.mode]?.name[getLang()] ?? game;
+    const personal = h('p', { class: 'leaderboard__personal' },
+      `${copy.personal} · ${this.best ? new Intl.NumberFormat(getLang()).format(this.best) : '—'}`);
     const table = h('table', { class: 'leaderboard__table' }),
       thead = h('thead'),
       header = h('tr');
@@ -364,19 +425,18 @@ export class LeaderboardCard {
       const model = TOYS[entry.toyId];
       const toy = h(
         'span',
-        { class: 'leaderboard__toy', role: 'img', 'data-shell': 'white', title: model.name, 'aria-label': model.name },
+        { class: 'leaderboard__toy', role: 'img', 'data-shell': 'white', title: toyName(model, getLang()), 'aria-label': toyName(model, getLang()) },
         miniConsole('white', 0, entry.toyId),
       );
-      rows.append(
-        h(
-          'tr',
-          {},
-          h('td', {}, String(entry.rank)),
-          h('td', { class: 'leaderboard__nick', title: entry.nickname }, entry.nickname),
-          h('td', { class: 'leaderboard__score' }, new Intl.NumberFormat(getLang()).format(entry.score)),
-          h('td', {}, toy),
-        ),
-      );
+      const device = h('td', {}, toy);
+      if (this.onReplay && entry.replayId && /^[\da-f-]{36}$/i.test(entry.replayId)) {
+        const play = h('button', { type: 'button', class: 'leaderboard__replay', 'aria-label': copy.watch, title: copy.watch }, '▶');
+        play.addEventListener('click', () => void this.watch(entry, play));
+        device.append(play);
+      }
+      rows.append(h('tr', {}, h('td', {}, String(entry.rank)),
+        h('td', { class: 'leaderboard__nick', title: entry.nickname }, entry.nickname),
+        h('td', { class: 'leaderboard__score' }, new Intl.NumberFormat(getLang()).format(entry.score)), device));
     }
     table.append(rows);
     const state = this.loading ? copy.loading : this.offline ? copy.offline : this.entries.length === 0 ? copy.empty : '';
@@ -397,12 +457,14 @@ export class LeaderboardCard {
     const previousName = this.root.querySelector<HTMLInputElement>('#leaderboard-nickname')?.value;
     const activeName = document.activeElement?.id === 'leaderboard-nickname';
     const selectionStart = activeName ? (document.activeElement as HTMLInputElement).selectionStart : null;
-    this.root.replaceChildren(heading, caption, table, status, toggle, retry);
+    this.root.replaceChildren(heading, caption, personal, table, status, toggle, retry);
     if (!this.eligible) this.root.append(h('p', { class: 'leaderboard__note' }, selected?.gameId === 'mario' ? copy.practiceMario : copy.practice));
     if (this.status) this.root.append(h('p', { class: 'leaderboard__status', role: 'status' }, copy[this.status]));
     if (this.status === 'failed' && !this.finished && this.finalScore !== null) {
       const retryFinish = h('button', { type: 'button', class: 'leaderboard__more' }, copy.retry);
-      retryFinish.onclick = () => this.finish(this.finalScore!);
+      retryFinish.onclick = () => {
+        if (this.finalScore !== null && this.finalReplay && this.ticket) this.sendFinish(this.finalScore, this.finalReplay, this.ticket);
+      };
       this.root.append(retryFinish);
     }
     if (this.finished) {

@@ -16,6 +16,8 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "run_worker_first": [
+      "/",
+      "/device/*",
       "/admin",
       "/admin/*",
       "/encyclopedia",

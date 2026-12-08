@@ -52,7 +52,7 @@ describe('статусы устройств и таймер', () => {
 
   it('клавиатура и таймер', () => {
     expect(keyboardStatusText(true)).toBe('активна');
-    expect(keyboardStatusText(false)).toMatch(/кликните/);
+    expect(keyboardStatusText(false)).toBe('не активна');
     expect(timerText(state({ timerTicks: 1800 }), 20, 1800)).toBe('90 с');
     expect(timerText(state({ timerTicks: 21 }), 20, 1800)).toBe('2 с');
     expect(timerText(state({ timerTicks: 0 }), 20, 0)).toBe('выкл.');

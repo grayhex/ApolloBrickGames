@@ -8,6 +8,15 @@ export const REPLAY_VERSION = 1;
 /** [pressed, held, released, сколько тактов подряд повторяется такой кадр]. */
 export type ReplayFrame = [pressed: number, held: number, released: number, count: number];
 
+export function appendReplayFrame(frames: ReplayFrame[], frame: InputFrame): void {
+  const last = frames.at(-1);
+  if (last && last[0] === frame.pressed && last[1] === frame.held && last[2] === frame.released) {
+    last[3]++;
+  } else {
+    frames.push([frame.pressed, frame.held, frame.released, 1]);
+  }
+}
+
 export interface Replay {
   format: typeof REPLAY_FORMAT;
   version: typeof REPLAY_VERSION;
@@ -36,12 +45,7 @@ export class ReplayRecorder {
   }
 
   step(frame: InputFrame): readonly GameEvent[] {
-    const last = this.frames[this.frames.length - 1];
-    if (last && last[0] === frame.pressed && last[1] === frame.held && last[2] === frame.released) {
-      last[3] += 1;
-    } else {
-      this.frames.push([frame.pressed, frame.held, frame.released, 1]);
-    }
+    appendReplayFrame(this.frames, frame);
     return this.game.step(frame);
   }
 

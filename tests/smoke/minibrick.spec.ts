@@ -271,7 +271,7 @@ test('Mini: левая панель — как у остальных игруш�
   const info = page.locator('#side-info');
   await expect(info.locator('.dcard .about__sticker svg')).toBeVisible();
   await expect(info.locator('.dcard')).toContainText('Mini Brick Game');
-  await expect(info.locator('summary'), 'раздела «Управление» слева нет').toHaveCount(0);
+  await expect(info.locator('summary').filter({ hasText: 'Управление' }), 'раздела «Управление» слева нет').toHaveCount(0);
   await expect(info.locator('.gtab')).toHaveText(['00–01', '02–96']);
   await expect(info.locator('.gtab[aria-selected=true]')).toHaveText('00–01');
   await expect(info.locator('.gpanel__name')).toHaveText('Гонки');

@@ -23,6 +23,7 @@ export interface SessionDeps {
   stepper: FixedStepper;
   /** События каждого такта (звук, HUD). */
   onEvents(events: readonly GameEvent[]): void;
+  onInput?(frame: InputFrame): void;
   /** Ввод в контексте menu (навигация по настройкам с геймпада). */
   onMenuInput?(frame: InputFrame): void;
   /** Сбросить состояние устройств: клавиши, нейтральная синхронизация геймпада. */
@@ -56,6 +57,11 @@ export class GameSession {
     return this.deps.stepper.advance(nowMs, () => this.tick());
   }
 
+  private stepGame(frame: InputFrame): void {
+    this.deps.onInput?.(frame);
+    this.deps.onEvents(this.deps.game.step(frame));
+  }
+
   private tick(): void {
     const { game, tracker } = this.deps;
     const raw = tracker.consume();
@@ -63,7 +69,7 @@ export class GameSession {
     if (this.context === 'menu') {
       this.lastFrame = NEUTRAL_FRAME;
       this.deps.onMenuInput?.(raw);
-      this.deps.onEvents(game.step(NEUTRAL_FRAME));
+      this.stepGame(NEUTRAL_FRAME);
       return;
     }
 
@@ -81,7 +87,7 @@ export class GameSession {
     // Аккорд берётся из настоящего ввода, а не из кадра сценария входа: пока герой сам выпрыгивает из ямы, его кадры подменяют ввод игрока.
     if ((raw.held & CHORD_KEYS) === CHORD_KEYS) frame = { ...frame, held: frame.held | SECRET_CHORD };
     this.lastFrame = frame;
-    this.deps.onEvents(game.step(frame));
+    this.stepGame(frame);
   }
 
   /**
@@ -90,7 +96,7 @@ export class GameSession {
    */
   suspend(): void {
     const { game } = this.deps;
-    if (game.state.phase === 'playing') this.deps.onEvents(game.step(makeFrame({ pressed: ['pause'] })));
+    if (game.state.phase === 'playing') this.stepGame(makeFrame({ pressed: ['pause'] }));
     this.deps.resetDevices();
     this.deps.tracker.reset();
     this.deps.stepper.reset();
@@ -99,13 +105,12 @@ export class GameSession {
 
   /** Явная команда продолжения (кнопка в интерфейсе): работает так же, как нажатие start. */
   requestStart(): void {
-    const { game } = this.deps;
-    this.deps.onEvents(game.step(makeFrame({ pressed: ['start'] })));
+    this.stepGame(makeFrame({ pressed: ['start'] }));
   }
 
   requestPause(): void {
     const { game } = this.deps;
-    if (game.state.phase === 'playing') this.deps.onEvents(game.step(makeFrame({ pressed: ['pause'] })));
+    if (game.state.phase === 'playing') this.stepGame(makeFrame({ pressed: ['pause'] }));
   }
 
   /** Отладка: один такт мира на паузе (с текущим удерживаемым вводом, без start/pause). */

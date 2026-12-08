@@ -15,6 +15,7 @@ import {
 import { GAMES, type GameId } from '../games/catalog';
 import { makeTetrisInput, TetrisGame, type TetrisAction, type TetrisEvent } from '../tetris';
 import { MAX_SCORE } from '../brick/types';
+import { BRICK_SEED_STRIDE } from '../brick/console';
 import type { Mood, TetrisScene } from '../render/tetrisScreen';
 import { gameKey, type ToyModel } from './toys';
 import { bodyActions } from './bodyButtons';
@@ -27,6 +28,7 @@ export type CabinetEvent = BrickEvent | TetrisEvent;
 
 export interface Cabinet {
   readonly phase: BrickPhase;
+  readonly runSeed: number;
   readonly score: number;
   readonly hiScore: number;
   readonly lines: number;
@@ -131,14 +133,17 @@ function brickActions(mask: number, allowed: ReadonlySet<BrickAction>): BrickAct
 // ── Одиночный тетрис (совместимость моделей без меню) ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 class TetrisCabinet implements Cabinet {
-  private readonly game: TetrisGame;
+  private game: TetrisGame;
+  private seed: number;
   private readonly toy: string;
 
-  constructor(toy: string, seed: number, hiScore: number) {
+  constructor(toy: string, seed: number, hiScore: number, speed = 0) {
     this.toy = toy;
-    this.game = new TetrisGame({ seed, hiScore });
+    this.seed = seed >>> 0;
+    this.game = new TetrisGame({ seed: this.seed, hiScore, startSpeed: speed + 1 });
   }
 
+  get runSeed(): number { return this.seed; }
   get phase(): BrickPhase {
     return this.game.phase;
   }
@@ -178,6 +183,10 @@ class TetrisCabinet implements Cabinet {
     return `crocodile-mario:tetris:${this.toy}:hi`;
   }
   start(): CabinetEvent[] {
+    if (this.game.phase === 'over') {
+      this.seed = (this.seed + BRICK_SEED_STRIDE) >>> 0;
+      this.game = new TetrisGame({ seed: this.seed, hiScore: this.game.hiScore });
+    }
     return this.game.start();
   }
   pause(): CabinetEvent[] {
@@ -275,15 +284,16 @@ class ConsoleCabinet implements Cabinet {
   private menuTicks = 0;
   private readonly recordLines: (gameId: string, mode: number) => number;
 
-  constructor(model: ToyModel, entries: readonly BrickConsoleEntry[], seed: number, hiScore: (gameId: string, mode: number) => number, game = 0, recordLines: (gameId: string, mode: number) => number = () => 0) {
+  constructor(model: ToyModel, entries: readonly BrickConsoleEntry[], seed: number, hiScore: (gameId: string, mode: number) => number, menu: CabinetMenu = {}, recordLines: (gameId: string, mode: number) => number = () => 0) {
     this.recordLines = recordLines;
     this.toy = model.id;
     this.nativeDevice = !!model.nativeDevice;
     this.allowed = bodyActions(model);
     this.fireGames = new Set(entries.filter((entry) => entry.def?.usesFire).map((entry) => entry.id));
-    this.console_ = new BrickConsole({ catalog: entries, seed, hiScore, game, nativeMenu:model.nativeDevice, ...(model.menuStyle ? { menuStyle: model.menuStyle } : {}) });
+    this.console_ = new BrickConsole({ catalog: entries, seed, hiScore, ...menu, nativeMenu:model.nativeDevice, ...(model.menuStyle ? { menuStyle: model.menuStyle } : {}) });
   }
 
+  get runSeed(): number { return this.console_.runSeed; }
   get phase(): BrickPhase {
     return this.console_.phase;
   }
@@ -327,6 +337,8 @@ class ConsoleCabinet implements Cabinet {
     return {
       menu: c.inMenu ? 'menu' : 'game',
       game: c.gameId,
+      gameNumber: c.gameNumber,
+      variantNumber: c.native ? 1 : c.modeNumber,
       entry: c.entryId,
       symbol: c.symbol,
       mode: c.modeNumber,
@@ -429,8 +441,16 @@ class ConsoleCabinet implements Cabinet {
   }
 }
 
+export interface CabinetMenu {
+  game?: number;
+  mode?: number;
+  speed?: number;
+  level?: number;
+}
+
 export interface CabinetOptions {
   seed: number;
+  menu?: CabinetMenu;
   /** Рекорд по ключу хранилища оболочки. */
   loadHi(key: string): number;
   /** Восстановленные «кирпичные» игры по идентификатору (см. `brick/games`). */
@@ -439,9 +459,9 @@ export interface CabinetOptions {
 
 export function createCabinet(model: ToyModel, options: CabinetOptions): Cabinet {
   if (model.defaultGame === null) throw new Error('This console has no game engine yet.');
-  if (!model.menu) return new TetrisCabinet(model.id, options.seed, options.loadHi(`crocodile-mario:tetris:${model.id}:hi`));
+  if (!model.menu) return new TetrisCabinet(model.id, options.seed, options.loadHi(`crocodile-mario:tetris:${model.id}:hi`), options.menu?.speed);
   const hiKey = (gameId: string, mode: number): string => `crocodile-mario:brick:${model.id}:${gameId}:${mode}${model.nativeDevice ? `:native-r${nativeEntry(model.nativeDevice,gameId)?.rulesetVersion ?? '1'}` : localHiSuffix(gameId,mode,model.id)}`;
-  return new ConsoleCabinet(model, consoleEntries(model, options.defs), options.seed, (gameId, mode) => options.loadHi(hiKey(gameId, mode)), Math.max(0, model.games.findIndex((g) => model.defaultEntry ? g.entryId === model.defaultEntry : g.id === model.defaultGame)), (gameId, mode) => options.loadHi(`${hiKey(gameId, mode)}:lines`));
+  return new ConsoleCabinet(model, consoleEntries(model, options.defs), options.seed, (gameId, mode) => options.loadHi(hiKey(gameId, mode)), { game: Math.max(0, model.games.findIndex((g) => model.defaultEntry ? g.entryId === model.defaultEntry : g.id === model.defaultGame)), ...options.menu }, (gameId, mode) => options.loadHi(`${hiKey(gameId, mode)}:lines`));
 }
 
 /** Звук события для кабинета: в консоли движение звучит только там, где оно уместно. */

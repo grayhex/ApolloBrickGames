@@ -31,7 +31,7 @@ const start: Promise<unknown> =
     : route === 'editor'
       ? import('./editor/ui/editorApp').then((module) => module.startEditor())
       : route === 'room'
-        ? import('./config/runtime').then(async ({ loadConfig }) => { await loadConfig(); return startHost(parseToy(window.location.search)); })
+        ? import('./config/runtime').then(async ({ loadConfig }) => { await loadConfig(); return startHost(parseToy(window.location.search, window.location.pathname)); })
         : startApp(route);
 
 start.catch((error: unknown) => {

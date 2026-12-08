@@ -10,6 +10,7 @@ export interface Carry {
 
 /** Запущенное приложение игрушки: снять со страницы и узнать, с чем продолжить в следующей. */
 export interface AppHandle {
+  savePower?(): void;
   dispose(): void;
   carry(): Carry;
 }

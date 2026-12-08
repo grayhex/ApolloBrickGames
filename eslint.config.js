@@ -3,7 +3,7 @@ import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-// Ядро (core) и формат данных (content) не должны зависеть от браузера:
+// Движки (core, brick, tetris) и формат данных (content) не должны зависеть от браузера:
 // ни DOM/Canvas/Gamepad, ни часов, ни Math.random(), ни слоёв input/render/app/audio.
 const browserOnlyGlobals = [
   'window',
@@ -33,7 +33,7 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
   {
-    files: ['src/core/**/*.ts', 'src/content/**/*.ts', 'src/brick/**/*.ts'],
+    files: ['src/core/**/*.ts', 'src/content/**/*.ts', 'src/brick/**/*.ts', 'src/tetris/**/*.ts'],
     rules: {
       'no-restricted-globals': ['error', ...browserOnlyGlobals],
       'no-restricted-properties': [

@@ -2319,7 +2319,7 @@ body[data-chrome='toy']:not([data-debug]) :is(#tech-header, .toolbar, .status, .
   display: none;
 }
 
-body[data-chrome='toy'] :is(.overlay, .focus-hint) {
+body[data-chrome='toy'] .overlay {
   display: none !important;
 }
 
@@ -2715,7 +2715,6 @@ body[data-chrome='toy'] .brand { height: 48px; margin-bottom: 12px; gap: 14px; }
 }
 
 .overlay[hidden],
-.focus-hint[hidden],
 .status__warn[hidden],
 .overlay .btn[hidden] {
   display: none;
@@ -2732,18 +2731,6 @@ body[data-chrome='toy'] .brand { height: 48px; margin-bottom: 12px; gap: 14px; }
   max-width: 46ch;
   font-size: 0.85rem;
   color: #cfd8c4;
-}
-
-.focus-hint {
-  position: absolute;
-  inset: 0 0 auto 0;
-  margin: 0;
-  padding: 6px 10px;
-  font-size: 0.8rem;
-  line-height: 1.3;
-  text-align: center;
-  background: rgba(240, 185, 90, 0.92);
-  color: #2a1d05;
 }
 
 .toolbar {
@@ -4804,4 +4791,23 @@ body:not([data-booting]) .devpick__trigger { animation: dock-arrive 480ms cubic-
   .topleft[data-aligned] .corner__btn:not(.corner__btn--book):not(.corner__btn--lang) { width:24px; }
   .topleft[data-aligned] .corner__btn--lang { width:38px; font-size:9.5px; }
   .topleft[data-aligned] .corner__btn--book { min-width:24px; padding:5px 2px; }
+}
+
+.replay-viewer {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.35rem;
+  color: #fff;
+  background: #151a20e8;
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.replay-viewer[hidden] {
+  display: none;
 }

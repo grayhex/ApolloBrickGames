@@ -11,6 +11,7 @@ export class EntryScript {
   /** Участок, для которого сценарий ждёт старта игры. */
   private armed: string | null = null;
   private running: readonly InputFrame[] | null = null;
+  private runningLevel: string | null = null;
   private index = 0;
 
   constructor(entry: AnimationsDef['entry'] | null | undefined) {
@@ -29,7 +30,23 @@ export class EntryScript {
   arm(levelId: string): void {
     this.armed = levelId;
     this.running = null;
+    this.runningLevel = null;
     this.index = 0;
+  }
+
+  snapshot(): { armed: string | null; level: string | null; index: number } {
+    return { armed: this.armed, level: this.runningLevel, index: this.index };
+  }
+
+  restore(state: ReturnType<EntryScript['snapshot']> | undefined): void {
+    if (!state) return;
+    this.armed = typeof state.armed === 'string' && this.scripts.has(state.armed) ? state.armed : null;
+    const frames = typeof state.level === 'string' ? this.scripts.get(state.level) : undefined;
+    if (frames && Number.isInteger(state.index) && state.index >= 0 && state.index < frames.length) {
+      this.running = frames;
+      this.runningLevel = state.level;
+      this.index = state.index;
+    }
   }
 
   onEvent(event: GameEvent): void {
@@ -60,11 +77,15 @@ export class EntryScript {
       const frames = this.scripts.get(levelId);
       if (!frames || frames.length === 0) return null;
       this.running = frames;
+      this.runningLevel = levelId;
       this.index = 0;
     }
     const frame = this.running[this.index];
     this.index += 1;
-    if (this.index >= this.running.length) this.running = null;
+    if (this.index >= this.running.length) {
+      this.running = null;
+      this.runningLevel = null;
+    }
     return frame ?? null;
   }
 }

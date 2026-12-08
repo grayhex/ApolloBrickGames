@@ -115,7 +115,7 @@ export class CornerNav {
     this.ghostOn = on;
     if (!this.ghost) return;
     this.ghost.hidden = on === null;
-    for (const input of this.ghost.querySelectorAll<HTMLInputElement>('input')) input.checked = (input.value === 'on') === on;
+    for (const input of this.ghost.querySelectorAll<HTMLInputElement>('input[type=radio]')) input.checked = (input.value === 'on') === on;
 
   }
 

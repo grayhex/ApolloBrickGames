@@ -1,3 +1,4 @@
+import { reconstructionCard } from './reconstruction';
 import { h, svg } from './dom';
 import { deviceEntry, deviceLabel } from './deviceCatalog';
 import { deviceFacts, SOURCE_ORDER, type SourceKind } from './deviceFacts';
@@ -64,7 +65,7 @@ export function deviceCard(options: DeviceCardOptions): HTMLElement {
   const { toy, logo, box, liveGames } = options;
   const lang = getLang();
   const facts = deviceFacts(toy);
-  const label = deviceLabel(toy, t);
+  const label = deviceLabel(toy, t, lang);
   const names = liveGames ?? facts.games.map((game) => game[lang]);
   const shown = names.slice(0, LIST_LIMIT).join(' · ');
   const rest = names.length - LIST_LIMIT;
@@ -118,5 +119,6 @@ export function deviceCard(options: DeviceCardOptions): HTMLElement {
     link.addEventListener('click', () => box.open());
     foot.append(link);
   }
-  return h('section', { class: 'dcard', 'data-toy': toy, 'aria-label': `${label.maker} ${label.title}` }, top, list, ...(games ? [games] : []), foot);
+  const reconstruction = reconstructionCard(toy);
+  return h('section', { class: 'dcard', 'data-toy': toy, 'aria-label': `${label.maker} ${label.title}` }, top, list, ...(games ? [games] : []), foot, ...(reconstruction ? [reconstruction] : []));
 }

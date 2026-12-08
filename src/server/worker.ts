@@ -1,3 +1,4 @@
+import { devicePage, rewriteDeviceHtml } from './deviceMetadata';
 import { leaderboardRoute, type LeaderboardEnv } from './leaderboards';
 export { LeaderboardStore } from './leaderboardStore';
 import { validateConfig, type SiteConfig } from '../config/schema';
@@ -70,6 +71,19 @@ export default {
       const headers = new Headers(response.headers); headers.set('Cache-Control','no-store');
       if (url.pathname.startsWith('/admin')) headers.set('X-Robots-Tag','noindex, nofollow');
       return new Response(response.body,{ status:response.status,headers });
+    }
+    const page = devicePage(url);
+    if (page.alias && !page.id) return new Response('Device not found', { status: 404 });
+    if (page.id && (request.method === 'GET' || request.method === 'HEAD')) {
+      const assetHeaders = new Headers(request.headers);
+      assetHeaders.delete('If-None-Match');
+      assetHeaders.delete('If-Modified-Since');
+      const source = await env.ASSETS.fetch(new Request(new URL('/', url), { method: request.method, headers: assetHeaders }));
+      if (request.method === 'HEAD') return source;
+      const headers = new Headers(source.headers);
+      headers.delete('ETag');
+      headers.delete('Last-Modified');
+      return rewriteDeviceHtml(new Response(source.body, { status: source.status, headers }), url.origin, page.id);
     }
     return env.ASSETS.fetch(request);
   },

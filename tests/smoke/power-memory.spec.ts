@@ -1,0 +1,50 @@
+import { expect, test } from '@playwright/test';
+import { mockReadOnlyLeaderboard } from './url';
+
+test('matrix game survives power off, carry and reload', async ({ page }) => {
+  await mockReadOnlyLeaderboard(page);
+  await page.goto('./?toy=brickgame&power=on');
+  const area = page.locator('#game-area');
+  await expect(area).toHaveAttribute('data-game', 'tetris');
+  await page.waitForTimeout(1000);
+  await page.locator('#corner-theme').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(area).toHaveAttribute('data-speed', '1');
+  await page.keyboard.press('KeyO');
+  await expect(area).toHaveAttribute('data-power', 'off');
+  await page.locator('.devpick__trigger').click();
+  await page.locator('.devpick__card[data-toy="clock99"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-toy', 'clock99');
+  await page.locator('.devpick__trigger').click();
+  await page.locator('.devpick__card[data-toy="brickgame"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-toy', 'brickgame');
+  await expect(area).toHaveAttribute('data-speed', '1');
+  await page.reload();
+  await expect(area).toHaveAttribute('data-speed', '1');
+  await page.keyboard.press('KeyO');
+  await expect(area).toHaveAttribute('data-power', 'on');
+  await expect(area).toHaveAttribute('data-speed', '1');
+});
+
+test('Carry pauses a live party and RESET starts a fresh cabinet', async ({ page }) => {
+  await mockReadOnlyLeaderboard(page);
+  await page.goto('./?toy=brickgame&power=on');
+  const area = page.locator('#game-area');
+  await expect(area).toHaveAttribute('data-boot', 'off');
+  await page.keyboard.press('Enter');
+  await expect(area).toHaveAttribute('data-phase', 'playing');
+  await expect.poll(async () => Number(await area.getAttribute('data-tick'))).toBeGreaterThan(10);
+  await page.locator('.devpick__trigger').click();
+  await expect(area).toHaveAttribute('data-phase', 'paused');
+  const pausedAt = await area.getAttribute('data-tick');
+  await page.locator('.devpick__card[data-toy="clock99"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-toy', 'clock99');
+  await page.locator('.devpick__trigger').click();
+  await page.locator('.devpick__card[data-toy="brickgame"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-toy', 'brickgame');
+  await expect(area).toHaveAttribute('data-phase', 'paused');
+  await expect(area).toHaveAttribute('data-tick', pausedAt!);
+  await page.locator('#base [data-action="reset"]').click();
+  await expect(area).toHaveAttribute('data-phase', 'ready');
+  await expect(area).toHaveAttribute('data-tick', '0');
+});
